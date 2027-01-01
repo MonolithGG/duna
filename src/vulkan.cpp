@@ -1,7 +1,10 @@
 #include "internal.hpp"
 #include <vulkan/vulkan_core.h>
+#include <algorithm>
 #include <cstring>
 #include <functional>
+#include <string>
+#include <unordered_map>
 
 namespace duna::detail {
 namespace {
@@ -10,6 +13,18 @@ void check(VkResult v,const char* where) {
 }
 #define VK(call) check((call),#call)
 struct Storage;
+struct TripleKey {
+    VkBuffer a,b,c;
+    bool operator==(const TripleKey& o) const { return a==o.a && b==o.b && c==o.c; }
+};
+struct TripleHash {
+    size_t operator()(const TripleKey& k) const noexcept {
+        auto h1=std::hash<uint64_t>{}(reinterpret_cast<uint64_t>(k.a));
+        auto h2=std::hash<uint64_t>{}(reinterpret_cast<uint64_t>(k.b));
+        auto h3=std::hash<uint64_t>{}(reinterpret_cast<uint64_t>(k.c));
+        return h1^(h2*0x9e3779b97f4a7c15ull)^(h3*0xbf58476d1ce4e5b9ull);
+    }
+};
 struct Vulkan final : Engine {
     std::shared_ptr<Storage> staging;
     size_t capacity=0;
@@ -20,16 +35,23 @@ struct Vulkan final : Engine {
     VkDevice dev{};
     VkQueue queue{};
     VkCommandPool pool{};
+    VkCommandBuffer transferCmd{};
     VkFence fence{};
     VkDescriptorSetLayout bindings{};
     VkPipelineLayout layout{};
     VkPipelineCache cache{};
+    std::unordered_map<std::string,VkPipeline> pipelines;
+    std::vector<VkDescriptorPool> descPools;
+    u32 descRemaining=0;
+    std::unordered_map<TripleKey,VkDescriptorSet,TripleHash> descSets;
     PFN_vkGetShaderInfoAMD shaderInfo{};
     uint64_t mask{};
     ~Vulkan() override {
         if(dev) {
             vkDeviceWaitIdle(dev);
             staging.reset();
+            for(auto& [k,p]:pipelines) vkDestroyPipeline(dev,p,nullptr);
+            for(auto dp:descPools) vkDestroyDescriptorPool(dev,dp,nullptr);
             vkDestroyPipelineCache(dev,cache,nullptr);
             vkDestroyPipelineLayout(dev,layout,nullptr);
             vkDestroyDescriptorSetLayout(dev,bindings,nullptr);
@@ -92,7 +114,11 @@ struct Vulkan final : Engine {
         vkGetDeviceQueue(dev,family,0,&queue);
         VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         poolInfo.queueFamilyIndex=family;
+        poolInfo.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         VK(vkCreateCommandPool(dev,&poolInfo,nullptr,&pool));
+        VkCommandBufferAllocateInfo tai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        tai.commandPool=pool; tai.commandBufferCount=1; tai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        VK(vkAllocateCommandBuffers(dev,&tai,&transferCmd));
         VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         VK(vkCreateFence(dev,&fi,nullptr,&fence));
         VkDescriptorSetLayoutBinding b[3]{};
@@ -107,6 +133,56 @@ struct Vulkan final : Engine {
         VK(vkCreatePipelineLayout(dev,&li,nullptr,&layout));
         VkPipelineCacheCreateInfo pci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
         VK(vkCreatePipelineCache(dev,&pci,nullptr,&cache));
+    }
+    VkPipeline getPipeline(const Kernel& v) {
+        std::string key(reinterpret_cast<const char*>(v.binary),v.bytes);
+        auto it=pipelines.find(key);
+        if(it!=pipelines.end()) return it->second;
+        VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        sm.codeSize=v.bytes; sm.pCode=reinterpret_cast<const u32*>(v.binary);
+        VkShaderModule shader{};
+        VK(vkCreateShaderModule(dev,&sm,nullptr,&shader));
+        VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        ci.stage.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        ci.stage.stage=VK_SHADER_STAGE_COMPUTE_BIT; ci.stage.module=shader;
+        ci.stage.pName="main"; ci.layout=layout;
+        VkPipeline pipe{};
+        auto result=vkCreateComputePipelines(dev,cache,1,&ci,nullptr,&pipe);
+        vkDestroyShaderModule(dev,shader,nullptr);
+        check(result,"Compute pipeline");
+        pipelines.emplace(std::move(key),pipe);
+        return pipe;
+    }
+    VkDescriptorSet getDescriptorSet(VkBuffer a,size_t ab,VkBuffer b,size_t bb,VkBuffer c,size_t cb) {
+        TripleKey key{a,b,c};
+        auto it=descSets.find(key);
+        if(it!=descSets.end()) return it->second;
+        if(descRemaining==0) {
+            constexpr u32 chunk=256;
+            VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,chunk*3};
+            VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+            pi.maxSets=chunk; pi.poolSizeCount=1; pi.pPoolSizes=&size;
+            VkDescriptorPool dp{};
+            VK(vkCreateDescriptorPool(dev,&pi,nullptr,&dp));
+            descPools.push_back(dp);
+            descRemaining=chunk;
+        }
+        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        ai.descriptorPool=descPools.back(); ai.descriptorSetCount=1; ai.pSetLayouts=&bindings;
+        VkDescriptorSet set{};
+        VK(vkAllocateDescriptorSets(dev,&ai,&set));
+        --descRemaining;
+        VkDescriptorBufferInfo infos[3]={{a,0,ab},{b,0,bb},{c,0,cb}};
+        VkWriteDescriptorSet writes[3]{};
+        for(u32 i=0;i<3;i++) {
+            writes[i].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[i].dstSet=set; writes[i].dstBinding=i; writes[i].descriptorCount=1;
+            writes[i].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            writes[i].pBufferInfo=&infos[i];
+        }
+        vkUpdateDescriptorSets(dev,3,writes,0,nullptr);
+        descSets.emplace(key,set);
+        return set;
     }
     VkCommandBuffer begin() {
         VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
@@ -150,6 +226,9 @@ struct Storage {
     explicit Storage(Vulkan& owner):d(owner){}
     ~Storage() {
         if(mapped) vkUnmapMemory(d.dev,memory);
+        else if(buffer) std::erase_if(d.descSets,[&](const auto& kv){
+            return kv.first.a==buffer || kv.first.b==buffer || kv.first.c==buffer;
+        });
         vkDestroyBuffer(d.dev,buffer,nullptr);
         vkFreeMemory(d.dev,memory,nullptr);
     }
@@ -187,33 +266,45 @@ struct VkMemory final : Memory {
         data.init(bytes,false);
     }
     void transfer(float* host,bool write) override {
-        // One synchronous queue per device. All copies can reuse the same mapping.
-        // Do not retain very large one-off transfers for the lifetime of the device.
-        constexpr size_t budget=128ull<<20;
-        std::shared_ptr<Storage> stage=d.staging;
-        if(bytes>d.capacity) {
-            stage=std::make_shared<Storage>(d);
-            stage->init(bytes,true);
-            if(bytes<=budget) { d.staging=stage; d.capacity=bytes; }
+        // Stream large transfers in 64 MiB chunks through one reusable staging buffer
+        // to avoid multi-GiB WDDM page-pinning stalls and halve peak host RAM.
+        constexpr size_t chunkBudget=64ull<<20;
+        size_t need=std::min(bytes,chunkBudget);
+        if(need>d.capacity) {
+            auto next=std::make_shared<Storage>(d);
+            next->init(need,true);
+            d.staging=std::move(next);
+            d.capacity=need;
         }
-        auto& temp=*stage;
-        if(write) {
-            std::memcpy(temp.mapped,host,count*4ull);
-            std::memset(static_cast<char*>(temp.mapped)+count*4ull,0,bytes-count*4ull);
+        auto& temp=*d.staging;
+        size_t validBytes=size_t(count)*4ull;
+        char* hostPtr=reinterpret_cast<char*>(host);
+        for(size_t off=0;off<bytes;off+=chunkBudget) {
+            size_t len=std::min(chunkBudget,bytes-off);
+            if(write) {
+                size_t copyLen=(off<validBytes)?std::min(len,validBytes-off):0;
+                if(copyLen) std::memcpy(temp.mapped,hostPtr+off,copyLen);
+                if(copyLen<len) std::memset(static_cast<char*>(temp.mapped)+copyLen,0,len-copyLen);
+            }
+            VK(vkResetCommandBuffer(d.transferCmd,0));
+            VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            VK(vkBeginCommandBuffer(d.transferCmd,&bi));
+            VkBufferCopy copy{write?0:off,write?off:0,len};
+            if(off==0) d.barrier(d.transferCmd);
+            vkCmdCopyBuffer(d.transferCmd,write?temp.buffer:data.buffer,write?data.buffer:temp.buffer,1,&copy);
+            if(!write) {
+                VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
+                vkCmdPipelineBarrier(d.transferCmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&b,0,nullptr,0,nullptr);
+            }
+            VK(vkEndCommandBuffer(d.transferCmd));
+            d.submit(d.transferCmd);
+            if(!write) {
+                size_t copyLen=(off<validBytes)?std::min(len,validBytes-off):0;
+                if(copyLen) std::memcpy(hostPtr+off,temp.mapped,copyLen);
+            }
         }
-        auto cmd=d.begin();
-        VkBufferCopy copy{0,0,bytes};
-        d.barrier(cmd);
-        vkCmdCopyBuffer(cmd,write?temp.buffer:data.buffer,write?data.buffer:temp.buffer,1,&copy);
-        if(!write) {
-            VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-            b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
-            vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&b,0,nullptr,0,nullptr);
-        }
-        VK(vkEndCommandBuffer(cmd));
-        d.submit(cmd);
-        vkFreeCommandBuffers(d.dev,d.pool,1,&cmd);
-        if(!write) std::memcpy(host,temp.mapped,count*4ull);
     }
 };
 struct VkDispatch final : Dispatch {
@@ -222,75 +313,63 @@ struct VkDispatch final : Dispatch {
     VkDescriptorSet set{};
     std::vector<u32> constants;
     u32 gx{},gy{};
-    VkDescriptorPool descriptors{};
     VkQueryPool queries{};
     VkCommandBuffer cmds[2]{};
     explicit VkDispatch(Vulkan& owner):d(owner){}
     ~VkDispatch() override {
         for(auto cmd:cmds) if(cmd) vkFreeCommandBuffers(d.dev,d.pool,1,&cmd);
-        vkDestroyQueryPool(d.dev,queries,nullptr);
-        vkDestroyDescriptorPool(d.dev,descriptors,nullptr);
-        vkDestroyPipeline(d.dev,pipe,nullptr);
+        if(queries) vkDestroyQueryPool(d.dev,queries,nullptr);
     }
     void init(const Kernel& v,u32 x,u32 y,std::span<const u32> pc) {
         require(x<=d.props.limits.maxComputeWorkGroupCount[0] && y<=d.props.limits.maxComputeWorkGroupCount[1],
                 "Dispatch exceeds device limits");
-        VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-        sm.codeSize=v.bytes; sm.pCode=reinterpret_cast<const u32*>(v.binary);
-        VkShaderModule shader{};
-        VK(vkCreateShaderModule(d.dev,&sm,nullptr,&shader));
-        VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-        ci.stage.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        ci.stage.stage=VK_SHADER_STAGE_COMPUTE_BIT; ci.stage.module=shader;
-        ci.stage.pName="main"; ci.layout=d.layout;
-        auto result=vkCreateComputePipelines(d.dev,d.cache,1,&ci,nullptr,&pipe);
-        vkDestroyShaderModule(d.dev,shader,nullptr);
-        check(result,"Compute pipeline");
-        VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,3};
-        VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        pi.maxSets=1; pi.poolSizeCount=1; pi.pPoolSizes=&size;
-        VK(vkCreateDescriptorPool(d.dev,&pi,nullptr,&descriptors));
-        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        ai.descriptorPool=descriptors; ai.descriptorSetCount=1; ai.pSetLayouts=&d.bindings;
+        pipe=d.getPipeline(v);
+        auto& ba=static_cast<VkMemory&>(*args[0]);
+        auto& bb=static_cast<VkMemory&>(*args[1]);
+        auto& bc=static_cast<VkMemory&>(*args[2]);
+        set=d.getDescriptorSet(ba.data.buffer,ba.bytes,bb.data.buffer,bb.bytes,bc.data.buffer,bc.bytes);
         gx=x; gy=y; constants.assign(pc.begin(),pc.end());
-        VK(vkAllocateDescriptorSets(d.dev,&ai,&set));
-        for(u32 i=0;i<3;i++) {
-            auto& buf=static_cast<VkMemory&>(*args[i]);
-            VkDescriptorBufferInfo bi{buf.data.buffer,0,buf.bytes};
-            VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-            w.dstSet=set; w.dstBinding=i; w.descriptorCount=1;
-            w.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; w.pBufferInfo=&bi;
-            vkUpdateDescriptorSets(d.dev,1,&w,0,nullptr);
-        }
-        record();
     }
-    void append(VkCommandBuffer cmd) {
-        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipe);
-        vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,d.layout,0,1,&set,0,nullptr);
+    void append(VkCommandBuffer cmd,VkPipeline& lastPipe,VkDescriptorSet& lastSet) const {
+        if(pipe!=lastPipe) {
+            vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipe);
+            lastPipe=pipe;
+        }
+        if(set!=lastSet) {
+            vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,d.layout,0,1,&set,0,nullptr);
+            lastSet=set;
+        }
         if(!constants.empty())
             vkCmdPushConstants(cmd,d.layout,VK_SHADER_STAGE_COMPUTE_BIT,0,u32(constants.size()*4),constants.data());
         vkCmdDispatch(cmd,gx,gy,1);
     }
-    void record() {
-        VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-        qi.queryType=VK_QUERY_TYPE_TIMESTAMP; qi.queryCount=2;
-        VK(vkCreateQueryPool(d.dev,&qi,nullptr,&queries));
-        for(int timed=0;timed<2;timed++) {
-            auto cmd=cmds[timed]=d.begin();
-            d.barrier(cmd);
-            if(timed) vkCmdResetQueryPool(cmd,queries,0,2);
-            if(timed) vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,queries,0);
-            if(parts.empty()) append(cmd);
-            for(size_t i=0;i<parts.size();i++) {
-                if(i) d.computeBarrier(cmd);
-                static_cast<VkDispatch&>(*parts[i]).append(cmd);
-            }
-            if(timed) vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,queries,1);
-            VK(vkEndCommandBuffer(cmd));
+    void ensureRecorded(bool timed) {
+        int idx=timed?1:0;
+        if(cmds[idx]) return;
+        if(timed && !queries) {
+            VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+            qi.queryType=VK_QUERY_TYPE_TIMESTAMP; qi.queryCount=2;
+            VK(vkCreateQueryPool(d.dev,&qi,nullptr,&queries));
         }
+        auto cmd=cmds[idx]=d.begin();
+        d.barrier(cmd);
+        if(timed) {
+            vkCmdResetQueryPool(cmd,queries,0,2);
+            vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,queries,0);
+        }
+        VkPipeline lastPipe=VK_NULL_HANDLE;
+        VkDescriptorSet lastSet=VK_NULL_HANDLE;
+        if(parts.empty()) append(cmd,lastPipe,lastSet);
+        for(size_t i=0;i<parts.size();i++) {
+            if(i) d.computeBarrier(cmd);
+            static_cast<VkDispatch&>(*parts[i]).append(cmd,lastPipe,lastSet);
+        }
+        if(timed) vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,queries,1);
+        VK(vkEndCommandBuffer(cmd));
     }
     double launch(bool timed) override {
-        d.submit(cmds[timed]);
+        ensureRecorded(timed);
+        d.submit(cmds[timed?1:0]);
         if(!timed) return 0;
         uint64_t ts[2]{};
         VK(vkGetQueryPoolResults(d.dev,queries,0,2,sizeof(ts),ts,8,VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WAIT_BIT));
@@ -324,7 +403,6 @@ std::shared_ptr<Dispatch> Vulkan::sequence(Steps steps) {
     auto out=std::make_shared<VkDispatch>(*this);
     out->args=steps.front()->args;
     out->parts=std::move(steps);
-    out->record();
     return out;
 }
 std::shared_ptr<Memory> Vulkan::allocate(u32 n) { return std::make_shared<VkMemory>(*this,n); }

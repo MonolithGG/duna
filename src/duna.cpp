@@ -91,7 +91,7 @@ Plan Device::prepare(Job j,Buffer a,Buffer b,Buffer c,std::string name) const {
     if(name.empty() && j.op==Op::gemm && info().target=="spirv") {
         if(j.m<32 || j.n<32) name="vk_safe16";
         else if(j.m%128==0 && j.n%128==0 && j.k%16==0 && j.m*j.n>=1024*1024)
-            name="vk_load_16x16_8x8_k16_p0";
+            name="vk_load_16x16_4x8_k16_p0";
     }
     for (auto& v:registry()) if ((name.empty() || name==v.name) && eligible(v,info(),j)) {
         std::array<u32,3> pc{j.m,j.n,j.k};
