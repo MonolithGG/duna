@@ -10,47 +10,47 @@
 </p>
 
 <p align="center">
-  <strong>Backend de computação FP32 em C++20 para AMD Polaris (RX 400 / RX 500) no Windows x64.</strong><br>
-  Vulkan/SPIR-V, kernels escritos à mão em Assembly GCN 1.2 e API pública enxuta — sem ROCm, Vulkan SDK ou CLRX em tempo de execução.
+  <strong>FP32 compute backend in C++20 for AMD Polaris (RX 400 / RX 500) on Windows x64.</strong><br>
+  Vulkan/SPIR-V, hand-written GCN 1.2 assembly kernels, and a lean public API — no ROCm, Vulkan SDK, or CLRX required at runtime.
 </p>
 
 ---
 
-## Visão geral
+## Overview
 
-A **Duna** executa operações vetoriais (`AXPY`), multiplicação de matrizes (`SGEMM`) e shaders SPIR-V personalizados diretamente na GPU. O motor combina dois caminhos de execução:
+**Duna** executes vector operations (`AXPY`), matrix multiplication (`SGEMM`), and custom SPIR-V compute shaders directly on the GPU. The runtime combines two execution paths:
 
-- **Vulkan / SPIR-V**: cobre qualquer formato de matriz (inclusive dimensões irregulares), sequenciamento de kernels em lote na mesma fila e carregamento de módulos SPIR-V externos.
-- **GCN 1.2 nativo**: monta binários AMDCL2 a partir de Assembly escrito à mão ([`axpy.s`](kernels/axpy.s) e [`gemm.s`](kernels/gemm.s)) e despacha via `clCreateProgramWithBinary` sobre o driver OpenCL AMD.
+- **Vulkan / SPIR-V**: handles arbitrary matrix shapes (including irregular dimensions), batched kernel sequences on a single queue, and external SPIR-V modules.
+- **Native GCN 1.2**: assembles AMDCL2 binaries from hand-written GCN assembly ([`axpy.s`](kernels/axpy.s) and [`gemm.s`](kernels/gemm.s)) and dispatches them via `clCreateProgramWithBinary` on the AMD OpenCL driver.
 
-Na GPU de referência (**AMD Radeon RX 580 2048SP 8 GiB**, 32 CUs, driver Vulkan `26.12.1`, OpenCL `3584.0 PAL,HSAIL`), a Duna atinge **4,357 TFLOP/s** em SGEMM FP32 (`2048 × 2048 × 2048`) e **187,33 GB/s** em AXPY.
+On the reference GPU (**AMD Radeon RX 580 2048SP 8 GiB**, 32 CUs, Vulkan driver `26.12.1`, OpenCL `3584.0 PAL,HSAIL`), Duna reaches **4.357 TFLOP/s** in FP32 SGEMM (`2048 × 2048 × 2048`) and **187.33 GB/s** in AXPY.
 
-> Para inferência de LLM sobre a Duna, veja o projeto irmão **[Aria · Gemma 3 270M](https://github.com/MonolithGG/aria)**, que usa exclusivamente a API pública da Duna para rodar geração de texto na GPU.
+> For LLM inference built on top of Duna, see the companion repository **[Aria · Gemma 3 270M](https://github.com/MonolithGG/aria)**, which uses only Duna's public API to run text generation on the GPU.
 
 ---
 
-## Desempenho na RX 580 2048SP (v0.2)
+## Performance on RX 580 2048SP (v0.2)
 
-Medições de GPU com dados residentes em VRAM (medianas de timestamps Vulkan / eventos OpenCL). Relatório completo e histórico em [`RESULTADOS.md`](RESULTADOS.md) e [`reports/v02/`](reports/v02/).
+GPU-only measurements with buffers resident in VRAM (medians from Vulkan timestamps / OpenCL events). Full report and history in [`RESULTADOS.md`](RESULTADOS.md) and [`reports/v02/`](reports/v02/).
 
-| Operação | Vulkan / SPIR-V | GCN 1.2 nativo | Tempo vencedor | Kernel vencedor |
+| Operation | Vulkan / SPIR-V | Native GCN 1.2 | Winning time | Winning kernel |
 | --- | ---: | ---: | ---: | --- |
-| AXPY `8.388.608` elementos | **186,86 GB/s** | **186,86 GB/s** | `0,5387 ms` | `vk_axpy_x1_256` / `gcn_axpy_x1_256` |
-| AXPY `16.777.219` elementos | 186,97 GB/s | **187,33 GB/s** | `1,0747 ms` | `gcn_axpy_x1_128` |
-| SGEMM `512 × 512 × 512` | **2,129 TFLOP/s** | 1,816 TFLOP/s | `0,1261 ms` | `vk_load_16x16_4x4_k16_p0` |
-| SGEMM `1024 × 1024 × 1024` | 3,423 TFLOP/s | **3,931 TFLOP/s** | `0,5462 ms` | `gcn_tile_128_k16` |
-| SGEMM `1024 × 2048 × 512` | 3,610 TFLOP/s | **3,899 TFLOP/s** | `0,5507 ms` | `gcn_tile_128_k16` |
-| SGEMM `2048 × 2048 × 2048` | 3,878 TFLOP/s | **4,357 TFLOP/s** | `3,9432 ms` | `gcn_tile_128_k16` |
-| SGEMM `513 × 1025 × 257` | **1,506 TFLOP/s** | — *(forma irregular)* | `0,1795 ms` | `vk_edge64` |
+| AXPY `8,388,608` elements | **186.86 GB/s** | **186.86 GB/s** | `0.5387 ms` | `vk_axpy_x1_256` / `gcn_axpy_x1_256` |
+| AXPY `16,777,219` elements | 186.97 GB/s | **187.33 GB/s** | `1.0747 ms` | `gcn_axpy_x1_128` |
+| SGEMM `512 × 512 × 512` | **2.129 TFLOP/s** | 1.816 TFLOP/s | `0.1261 ms` | `vk_load_16x16_4x4_k16_p0` |
+| SGEMM `1024 × 1024 × 1024` | 3.423 TFLOP/s | **3.931 TFLOP/s** | `0.5462 ms` | `gcn_tile_128_k16` |
+| SGEMM `1024 × 2048 × 512` | 3.610 TFLOP/s | **3.899 TFLOP/s** | `0.5507 ms` | `gcn_tile_128_k16` |
+| SGEMM `2048 × 2048 × 2048` | 3.878 TFLOP/s | **4.357 TFLOP/s** | `3.9432 ms` | `gcn_tile_128_k16` |
+| SGEMM `513 × 1025 × 257` | **1.506 TFLOP/s** | — *(irregular shape)* | `0.1795 ms` | `vk_edge64` |
 
-- **Encadeamento em lote (`sequence`)**: 17 lançamentos AXPY dependentes em Vulkan caíram de `1.321,7 µs` (espera por lançamento) para **`155,1 µs`** em lote único na fila gráfica/computação ([`reports/v02/sequence.csv`](reports/v02/sequence.csv)).
-- **Precisão numérica**: erro absoluto máximo de **`6,913 × 10⁻⁶`** frente à referência FP64 na CPU em matrizes aleatórias FP32; 181 combinações validadas em Vulkan e 76 em GCN ([`reports/v02/duna-validation.txt`](reports/v02/duna-validation.txt)).
+- **Batched sequences (`sequence`)**: 17 dependent Vulkan AXPY launches dropped from `1,321.7 µs` (per-launch wait) to **`155.1 µs`** in a single batch on the graphics+compute queue ([`reports/v02/sequence.csv`](reports/v02/sequence.csv)).
+- **Numerical accuracy**: max absolute error of **`6.913 × 10⁻⁶`** against a CPU FP64 reference on random FP32 matrices; 181 validated kernel/shape combinations on Vulkan and 76 on GCN ([`reports/v02/duna-validation.txt`](reports/v02/duna-validation.txt)).
 
 ---
 
-## Início rápido
+## Quick start
 
-Execute `.\benchmark.cmd` para inspecionar a GPU, validar todos os kernels e rodar a bateria completa, ou use o executável diretamente:
+Run `.\benchmark.cmd` to inspect the GPU, validate all kernels, and execute the full benchmark suite, or invoke the CLI directly:
 
 ```powershell
 .\out\duna.exe info
@@ -59,13 +59,13 @@ Execute `.\benchmark.cmd` para inspecionar a GPU, validar todos os kernels e rod
 .\out\duna.exe bench --full
 ```
 
-**Requisitos em tempo de execução:** driver AMD instalado, carregador Vulkan e runtime do Visual C++ x64. O caminho GCN nativo requer também o runtime OpenCL AMD 64 bits compatível com a ABI AMDCL2. Todos os kernels vêm embutidos no executável e na biblioteca estática.
+**Runtime requirements:** installed AMD GPU driver, Vulkan loader, and Visual C++ x64 runtime. The native GCN path also requires the 64-bit AMD OpenCL runtime with AMDCL2 ABI support. All kernels are embedded in the binary and static library.
 
 ---
 
-## API C++20
+## C++20 API
 
-Inclua [`include/duna.hpp`](include/duna.hpp) e vincule `out/duna.lib` com MSVC x64 (`/std:c++20 /MD`). Os buffers recebem contagens de elementos `float`; `prepare` vincula buffers e parâmetros para reutilização em múltiplas chamadas `run()`. Veja o exemplo completo em [`examples/gemm.cpp`](examples/gemm.cpp).
+Include [`include/duna.hpp`](include/duna.hpp) and link against `out/duna.lib` with MSVC x64 (`/std:c++20 /MD`). Buffers take `float` element counts; `prepare` binds buffers and parameters for reuse across repeated `run()` calls. See the complete example in [`examples/gemm.cpp`](examples/gemm.cpp).
 
 ```cpp
 #include "duna.hpp"
@@ -84,25 +84,25 @@ plan.run();
 c.read(result);
 ```
 
-### Resumo da interface
+### API reference
 
-| Símbolo | Descrição |
+| Symbol | Description |
 | --- | --- |
-| `Job::gemm(m, n, k)` | Calcula `C = A × B` (`M×K`, `K×N`, `M×N`), row-major, contíguo, sem transposição. |
-| `Job::axpy(n, alpha)` | Calcula `Z = αX + Y` com buffer de saída separado. |
-| `Device::select(job, profile)` | Escolhe o backend e a variante mais rápida do perfil para a GPU, driver e dimensões; sem correspondência, usa Vulkan. |
-| `Device(Backend::vulkan \| Backend::gcn, idx)` | Seleciona o backend explicitamente pelo índice na enumeração do respectivo backend. |
-| `gpu.variants(job)` / `gpu.tune(...)` | Lista variantes elegíveis ou mede e retorna o plano mais rápido (validando finitude e tolerância `1e-5 + 1e-4·|ref|`). |
-| `gpu.sequence(planos)` | Encadeia planos da mesma sessão preservando intermediários na VRAM e sincronizando apenas ao final. |
-| `gpu.spirv(code, a, b, c, gx, gy, constants)` | Executa um módulo SPIR-V personalizado (entrada `main`, 3 SSBOs no set 0 bindings `0..2`, até 128 B de push constants). Veja [`tests/api.cpp`](tests/api.cpp). |
-| `plan.run()` / `plan.time_ms()` | Execução síncrona na fila da sessão (`time_ms` mede um único despacho via timestamps da GPU). |
-| `plan.inspect()` | Expõe VGPRs, SGPRs, LDS e listagem de ISA (via CLRX no GCN ou [`VK_AMD_shader_info`](https://docs.vulkan.org/refpages/latest/refpages/source/VK_AMD_shader_info.html) no Vulkan). |
+| `Job::gemm(m, n, k)` | Computes `C = A × B` (`M×K`, `K×N`, `M×N`), row-major, contiguous, non-transposed. |
+| `Job::axpy(n, alpha)` | Computes `Z = αX + Y` into a separate output buffer. |
+| `Device::select(job, profile)` | Picks the fastest matching backend and variant from a profile for the current GPU, driver, and shape; falls back to Vulkan if no match exists. |
+| `Device(Backend::vulkan \| Backend::gcn, idx)` | Explicitly selects a backend and 0-based device index within that backend's enumeration. |
+| `gpu.variants(job)` / `gpu.tune(...)` | Lists eligible kernels or benchmarks them on the supplied buffers and returns the fastest plan (checks finite outputs and `1e-5 + 1e-4·|ref|` tolerance). |
+| `gpu.sequence(plans)` | Chains plans from the same session, keeping intermediate buffers in VRAM and synchronizing only once at the end. |
+| `gpu.spirv(code, a, b, c, gx, gy, constants)` | Dispatches a custom SPIR-V module (`main` entry point, 3 SSBOs at set 0 bindings `0..2`, up to 128 B push constants). See [`tests/api.cpp`](tests/api.cpp). |
+| `plan.run()` / `plan.time_ms()` | Synchronous execution on the session queue (`time_ms` times a single dispatch via device timestamps). |
+| `plan.inspect()` | Returns VGPRs, SGPRs, LDS usage, and ISA disassembly when available (from CLRX on GCN or [`VK_AMD_shader_info`](https://docs.vulkan.org/refpages/latest/refpages/source/VK_AMD_shader_info.html) on Vulkan). |
 
 ---
 
-## Integração opcional com PyTorch
+## Optional PyTorch integration
 
-O módulo [`bindings/duna_torch.py`](bindings/duna_torch.py) registra `torch.ops.duna.mm`, `torch.ops.duna.axpy` e a camada `Linear` com suporte a autograd:
+[`bindings/duna_torch.py`](bindings/duna_torch.py) registers `torch.ops.duna.mm`, `torch.ops.duna.axpy`, and an autograd-enabled `Linear` layer:
 
 ```python
 import torch
@@ -114,51 +114,51 @@ loss = layer(x).square().mean()
 loss.backward()
 ```
 
-Os operadores recebem tensores FP32 na CPU, transferem os dados para a Duna e retornam tensores na CPU (a Duna não registra `torch.device("duna")`). O impacto das cópias consta em [`reports/v02/torch.csv`](reports/v02/torch.csv) (`14,81 ms` em `2048 × 2048` com transferências, frente a `3,94 ms` na GPU). Para manter buffers residentes em VRAM entre operações, use a API C++.
+These custom ops accept FP32 CPU tensors, transfer data to Duna, and return CPU tensors (Duna does not register a global `torch.device("duna")`). Copy overhead is measured in [`reports/v02/torch.csv`](reports/v02/torch.csv) (`14.81 ms` for `2048 × 2048` including transfers vs. `3.94 ms` GPU-only). Use the C++ API to keep buffers resident in VRAM across calls.
 
 ---
 
-## Arquitetura e otimizações
+## Architecture & optimizations
 
-- **Vulkan / SPIR-V**: família de kernels em [`kernels/`](kernels/) variando tamanho de workgroup, acumuladores por thread, profundidade em K e layout de memória compartilhada, além de caminho dedicado com checagem de bordas (`vk_edge64`) para dimensões irregulares. O uso da fila com suporte a gráficos + computação reduziu a latência de sincronização entre despachos, e a sessão reaproveita memória de staging mapeada para cópias de até 128 MiB.
-- **GCN 1.2 nativo**: [`kernels/gemm.s`](kernels/gemm.s) particiona a saída em tiles de `128 × 128` com `256` threads por grupo e `64` acumuladores por thread (`128` VGPRs, `38` SGPRs, `16 KiB` LDS), sobrepondo leituras do próximo bloco com as FMAs do bloco atual e suportando variantes de buffer simples ou duplo em LDS.
+- **Vulkan / SPIR-V**: parameterized kernel family in [`kernels/`](kernels/) varying workgroup geometry, per-thread accumulators, K-tile depth, and shared-memory layout, plus a bounds-checked `vk_edge64` path for irregular shapes. Using the graphics+compute queue family lowered inter-dispatch wait latency on Polaris, and each session reuses mapped staging memory for transfers up to 128 MiB.
+- **Native GCN 1.2**: [`kernels/gemm.s`](kernels/gemm.s) partitions the output into `128 × 128` tiles with `256` threads per workgroup and `64` accumulators per thread (`128` VGPRs, `38` SGPRs, `16 KiB` LDS), overlapping next-tile loads with current-tile FMAs and supporting single- and double-buffered LDS variants.
 
 ---
 
-## Estrutura do repositório
+## Repository layout
 
 ```text
-├── include/duna.hpp      # Cabeçalho da API pública C++20
-├── src/                  # Implementação (Vulkan, GCN/AMDCL2, CLI, bridge PyTorch)
-├── kernels/              # Shaders GLSL (.comp) e Assembly GCN 1.2 (.s)
-├── bindings/             # Operadores personalizados para PyTorch
-├── examples/             # Exemplo mínimo de SGEMM (gemm.cpp)
-├── tests/                # Testes da API, transferências e gradientes PyTorch
-├── tools/                # Scripts de build e empacotamento (build.py, package.py)
-├── reports/              # CSVs, perfis e validações (reference v0.1, v02, history)
-└── RESULTADOS.md         # Análise detalhada dos benchmarks na RX 580 2048SP
+├── include/duna.hpp      # Public C++20 API header
+├── src/                  # Core implementation (Vulkan, GCN/AMDCL2, CLI, PyTorch bridge)
+├── kernels/              # GLSL compute shaders (.comp) and GCN 1.2 assembly (.s)
+├── bindings/             # Custom PyTorch operators
+├── examples/             # Minimal SGEMM example (gemm.cpp)
+├── tests/                # Public API, transfer, and PyTorch gradient tests
+├── tools/                # Build and packaging scripts (build.py, package.py)
+├── reports/              # CSVs, profiles, and validation logs (reference v0.1, v02, history)
+└── RESULTADOS.md         # Detailed RX 580 2048SP benchmark write-up
 ```
 
 ---
 
-## Compilação e metodologia
+## Building & methodology
 
-**Pré-requisitos:** Visual Studio 2022 (ferramentas C++ x64), Python 3.10+ e `glslangValidator.exe` no `PATH`, em `build/` ou em `%VULKAN_SDK%\Bin` (testado com v15.1.0).
+**Prerequisites:** Visual Studio 2022 (C++ x64 build tools), Python 3.10+, and `glslangValidator.exe` in `PATH`, `build/`, or `%VULKAN_SDK%\Bin` (tested with v15.1.0).
 
 ```powershell
-.\build.cmd          # Compila e executa validação + bateria rápida
-.\build.cmd --full   # Compila e executa a bateria completa em todos os tamanhos
+.\build.cmd          # Build and run validation + quick benchmark suite
+.\build.cmd --full   # Build and run full benchmark suite across all shapes
 ```
 
-Na primeira compilação, [`tools/build.py`](tools/build.py) baixa para `build/` e valida o SHA-256 de [Vulkan-Headers v1.3.290](https://github.com/KhronosGroup/Vulkan-Headers/tree/v1.3.290), [OpenCL-Headers v2024.10.24](https://github.com/KhronosGroup/OpenCL-Headers/tree/v2024.10.24) e [CLRX 0.1.9](https://github.com/CLRX/CLRX-mirror/releases/tag/0.1.9). O build não altera o driver do sistema.
+On the first build, [`tools/build.py`](tools/build.py) downloads into `build/` and verifies SHA-256 checksums for [Vulkan-Headers v1.3.290](https://github.com/KhronosGroup/Vulkan-Headers/tree/v1.3.290), [OpenCL-Headers v2024.10.24](https://github.com/KhronosGroup/OpenCL-Headers/tree/v2024.10.24), and [CLRX 0.1.9](https://github.com/CLRX/CLRX-mirror/releases/tag/0.1.9). The build never modifies system drivers.
 
-**Metodologia de medição:** cada variante recebe entradas determinísticas (múltiplos de `1/32` para verificação exata contra a CPU) com saída pré-preenchida com `NaN`. Após 4 rodadas de aquecimento, são coletadas de 11 a 41 amostras em ordem embaralhada por backend, reportando P10, mediana e P90 via timestamps de dispositivo. SGEMM contabiliza `2·M·N·K` FLOPs; AXPY contabiliza `12 B/elemento` (2 leituras + 1 escrita). Alocação, compilação e transferências CPU–GPU ficam fora do tempo do kernel e são medidas separadamente em `transfer.csv` e `sequence.csv`.
+**Benchmark methodology:** every variant receives identical deterministic inputs (multiples of `1/32` for exact CPU verification) with outputs pre-filled with `NaN`. After 4 warmup runs, 11 to 41 samples are collected in shuffled order per backend, reporting P10, median, and P90 from device timestamps. SGEMM uses `2·M·N·K` FLOPs; AXPY counts `12 B/element` (2 reads + 1 write). Allocation, compilation, and CPU–GPU copies are excluded from kernel times and measured separately in `transfer.csv` and `sequence.csv`.
 
 ---
 
-## Escopo e limitações
+## Scope & limitations
 
-- A camada GCN requer **wave64** e driver AMD PAL/HSAIL. Há binários montados para `Ellesmere`, `Baffin` e `gfx804` (validação em hardware real feita em `Ellesmere`).
-- O SGEMM nativo GCN exige `M` e `N` múltiplos de `128` e `K` múltiplo de `8`; demais formatos devem usar Vulkan.
-- Buffers utilizam endereçamento de bytes de 32 bits e respeitam os limites do driver e da VRAM.
-- A API cobre FP32, buffers contíguos e uma fila por sessão; não há compatibilidade binária com CUDA ou HIP.
+- The native GCN backend requires **wave64** and the AMD PAL/HSAIL OpenCL driver. Pre-assembled binaries target `Ellesmere`, `Baffin`, and `gfx804` (hardware-validated on `Ellesmere`).
+- Native GCN SGEMM requires `M` and `N` to be multiples of `128` and `K` a multiple of `8`; use Vulkan for all other shapes.
+- Buffers use 32-bit byte addressing and are subject to driver and VRAM limits.
+- The matrix/vector API targets FP32, contiguous buffers, and a single queue per session; there is no binary compatibility with CUDA or HIP.
