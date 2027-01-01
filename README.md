@@ -25,7 +25,7 @@
 
 On the reference GPU (**AMD Radeon RX 580 2048SP 8 GiB**, 32 CUs, Vulkan driver `26.12.1`, OpenCL `3584.0 PAL,HSAIL`), Duna reaches **4.357 TFLOP/s** in FP32 SGEMM (`2048 × 2048 × 2048`) and **187.33 GB/s** in AXPY.
 
-> For multi-model LLM inference built on top of Duna (**Gemma 3 270M** at `500 tok/s` Q4 and **Qwen3.5-2B** at `106.8 tok/s` Q4), see the companion repository **[Aria](https://github.com/MonolithGG/aria)**.
+> For multi-model LLM inference built on top of Duna (**Gemma 3 270M** at `467 tok/s` Q4 and **Qwen3.5-2B** at `102 tok/s` Q4, both with BF16 rerank), see the companion repository **[Aria](https://github.com/MonolithGG/aria)**.
 
 ---
 
