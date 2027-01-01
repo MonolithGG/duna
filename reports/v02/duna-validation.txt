@@ -1,0 +1,201 @@
+   Creating library build/vulkan.lib and object build/vulkan.exp
+duna.cpp
+vulkan.cpp
+gcn.cpp
+registry.cpp
+cli.cpp
+bridge.cpp
+   Creating library build/bridge.lib and object build/bridge.exp
+AMD Radeon RX 580 2048SP | spirv | 26.12.1 (AMD proprietary shader compiler) | 8192 MiB | wave64
+PASS 181 kernels/shapes + validation + tune vk_axpy_x1_128
+AMD Radeon RX 580 2048SP | Ellesmere | 3584.0 (PAL,HSAIL) | 8192 MiB | wave64
+PASS 76 kernels/shapes + validation + tune gcn_axpy_x1_64
+AMD Radeon RX 580 2048SP | spirv | 26.12.1 (AMD proprietary shader compiler) | 8192 MiB | wave64
+AMD Radeon RX 580 2048SP | Ellesmere | 3584.0 (PAL,HSAIL) | 8192 MiB | wave64
+spirv axpy 1x8388608x1
+ * vk_axpy_x1_256                  0.5387 ms    186.86 GB/s  VGPR 3
+   vk_axpy_x1_128                  0.5394 ms    186.63 GB/s  VGPR 3
+   vk_axpy_x1_64                   0.5400 ms    186.41 GB/s  VGPR 3
+   vk_axpy_x4_64                   0.5480 ms    183.69 GB/s  VGPR 9
+   vk_axpy_x4_128                  0.5518 ms    182.41 GB/s  VGPR 9
+   vk_axpy_x4_256                  0.5539 ms    181.73 GB/s  VGPR 9
+Ellesmere axpy 1x8388608x1
+ * gcn_axpy_x1_256                 0.5387 ms    186.86 GB/s  VGPR 3
+   gcn_axpy_x1_128                 0.5389 ms    186.80 GB/s  VGPR 3
+   gcn_axpy_x1_64                  0.5397 ms    186.52 GB/s  VGPR 3
+   gcn_axpy_x4_64                  0.5478 ms    183.75 GB/s  VGPR 16
+   gcn_axpy_x4_128                 0.5525 ms    182.20 GB/s  VGPR 16
+   gcn_axpy_x4_256                 0.5544 ms    181.57 GB/s  VGPR 16
+spirv axpy 1x16777219x1
+ * vk_axpy_x1_256                  1.0768 ms    186.97 GB/s  VGPR 3
+   vk_axpy_x1_128                  1.0779 ms    186.77 GB/s  VGPR 3
+   vk_axpy_x1_64                   1.0784 ms    186.69 GB/s  VGPR 3
+   vk_axpy_x4_64                   1.0952 ms    183.83 GB/s  VGPR 9
+   vk_axpy_x4_128                  1.1003 ms    182.97 GB/s  VGPR 9
+   vk_axpy_x4_256                  1.1034 ms    182.47 GB/s  VGPR 9
+Ellesmere axpy 1x16777219x1
+ * gcn_axpy_x1_128                 1.0747 ms    187.33 GB/s  VGPR 3
+   gcn_axpy_x1_64                  1.0758 ms    187.13 GB/s  VGPR 3
+   gcn_axpy_x1_256                 1.0808 ms    186.28 GB/s  VGPR 3
+   gcn_axpy_x4_256                 1.0976 ms    183.42 GB/s  VGPR 16
+   gcn_axpy_x4_128                 1.0989 ms    183.21 GB/s  VGPR 16
+   gcn_axpy_x4_64                  1.0998 ms    183.05 GB/s  VGPR 16
+spirv gemm 512x512x512
+ * vk_load_16x16_4x4_k16_p0        0.1261 ms   2129.09 GFLOP/s  VGPR 50
+   vk_load_16x16_4x4_k16_p4        0.1264 ms   2123.70 GFLOP/s  VGPR 50
+   vk_load_16x16_4x4_k32_p0        0.1293 ms   2076.39 GFLOP/s  VGPR 60
+   vk_load_16x16_4x8_k16_p0        0.1331 ms   2016.49 GFLOP/s  VGPR 82
+   vk_tile_16x16_4x4_k16_p0        0.1422 ms   1887.20 GFLOP/s  VGPR 58
+   vk_load_16x16_8x4_k16_p0        0.1573 ms   1706.74 GFLOP/s  VGPR 80
+   vk_tile_16x16_4x8_k16_p0        0.1749 ms   1534.97 GFLOP/s  VGPR 84
+   vk_load_16x8_8x4_k16_p0         0.1782 ms   1506.03 GFLOP/s  VGPR 84
+   vk_tile_16x16_8x4_k16_p0        0.1880 ms   1427.85 GFLOP/s  VGPR 65
+   vk_edge64                       0.1910 ms   1405.13 GFLOP/s  VGPR 54
+   vk_load_8x16_8x4_k16_p0         0.2107 ms   1273.90 GFLOP/s  VGPR 84
+   vk_load_16x16_8x8_k16_p0        0.2229 ms   1204.39 GFLOP/s  VGPR 109
+   vk_load_16x16_8x8_k16_p4        0.2253 ms   1191.56 GFLOP/s  VGPR 109
+   vk_tile_16x16_4x4_k8_p0         0.2328 ms   1153.07 GFLOP/s  VGPR 50
+   vk_tile_16x8_8x4_k8_p0          0.2333 ms   1150.70 GFLOP/s  VGPR 83
+   vk_safe16                       0.2771 ms    968.66 GFLOP/s  VGPR 30
+   vk_tile_16x16_8x8_k16_p0        0.2811 ms    954.88 GFLOP/s  VGPR 109
+   vk_load_16x8_8x8_k8_p0          0.2917 ms    920.31 GFLOP/s  VGPR 98
+   vk_tile_8x8_4x4_k8_p0           0.2934 ms    914.79 GFLOP/s  VGPR 67
+   vk_load_16x16_8x8_k8_p0         0.3106 ms    864.36 GFLOP/s  VGPR 84
+   vk_load_8x8_8x8_k8_p0           0.3174 ms    845.63 GFLOP/s  VGPR 104
+   vk_tile_16x16_8x8_k8_p4         0.3538 ms    758.81 GFLOP/s  VGPR 84
+   vk_tile_16x16_8x8_k8_p0         0.3555 ms    755.05 GFLOP/s  VGPR 84
+   vk_tile_16x8_8x8_k8_p0          0.3614 ms    742.68 GFLOP/s  VGPR 84
+   vk_tile_8x16_8x8_k8_p0          0.3790 ms    708.20 GFLOP/s  VGPR 84
+   vk_tile_8x8_8x8_k8_p0           0.4030 ms    666.03 GFLOP/s  VGPR 84
+   vk_scalar                       1.6438 ms    163.30 GFLOP/s  VGPR 6
+Ellesmere gemm 512x512x512
+ * gcn_tile_128_k16_db             0.1478 ms   1815.72 GFLOP/s  VGPR 128
+   gcn_tile_128_db                 0.1510 ms   1777.25 GFLOP/s  VGPR 128
+   gcn_tile_128                    0.1546 ms   1736.77 GFLOP/s  VGPR 128
+   gcn_tile_128_k16                0.1565 ms   1715.46 GFLOP/s  VGPR 128
+spirv gemm 1024x1024x1024
+ * vk_load_16x16_4x8_k16_p0        0.6274 ms   3423.05 GFLOP/s  VGPR 82
+   vk_load_16x16_8x8_k16_p0        0.6547 ms   3280.00 GFLOP/s  VGPR 109
+   vk_load_16x16_8x8_k16_p4        0.6643 ms   3232.60 GFLOP/s  VGPR 109
+   vk_load_16x16_4x4_k16_p4        0.6850 ms   3135.20 GFLOP/s  VGPR 50
+   vk_load_16x16_4x4_k16_p0        0.6909 ms   3108.33 GFLOP/s  VGPR 50
+   vk_load_16x16_4x4_k32_p0        0.7101 ms   3024.28 GFLOP/s  VGPR 60
+   vk_tile_16x16_4x4_k16_p0        0.7262 ms   2956.99 GFLOP/s  VGPR 58
+   vk_load_16x16_8x4_k16_p0        0.7339 ms   2926.05 GFLOP/s  VGPR 80
+   vk_tile_16x16_4x8_k16_p0        0.7358 ms   2918.41 GFLOP/s  VGPR 84
+   vk_tile_16x16_8x8_k16_p0        0.7387 ms   2907.03 GFLOP/s  VGPR 109
+   vk_tile_16x16_8x4_k16_p0        0.7811 ms   2749.24 GFLOP/s  VGPR 65
+   vk_load_16x8_8x4_k16_p0         0.7954 ms   2700.01 GFLOP/s  VGPR 84
+   vk_load_16x8_8x8_k8_p0          0.8331 ms   2577.64 GFLOP/s  VGPR 98
+   vk_load_16x16_8x8_k8_p0         0.8461 ms   2538.16 GFLOP/s  VGPR 84
+   vk_tile_16x16_8x8_k8_p0         0.9350 ms   2296.68 GFLOP/s  VGPR 84
+   vk_tile_16x16_8x8_k8_p4         0.9373 ms   2291.19 GFLOP/s  VGPR 84
+   vk_load_8x16_8x4_k16_p0         0.9626 ms   2231.01 GFLOP/s  VGPR 84
+   vk_tile_16x16_4x4_k8_p0         0.9829 ms   2184.89 GFLOP/s  VGPR 50
+   vk_edge64                       1.0123 ms   2121.35 GFLOP/s  VGPR 54
+   vk_tile_16x8_8x4_k8_p0          1.1098 ms   1935.09 GFLOP/s  VGPR 83
+   vk_tile_16x8_8x8_k8_p0          1.1168 ms   1922.89 GFLOP/s  VGPR 84
+   vk_tile_8x16_8x8_k8_p0          1.2466 ms   1722.73 GFLOP/s  VGPR 84
+   vk_tile_8x8_4x4_k8_p0           1.2846 ms   1671.66 GFLOP/s  VGPR 67
+   vk_tile_8x8_8x8_k8_p0           1.3554 ms   1584.44 GFLOP/s  VGPR 84
+   vk_load_8x8_8x8_k8_p0           1.3749 ms   1561.94 GFLOP/s  VGPR 104
+   vk_safe16                       2.1126 ms   1016.49 GFLOP/s  VGPR 30
+   vk_scalar                       6.2619 ms    342.94 GFLOP/s  VGPR 6
+Ellesmere gemm 1024x1024x1024
+ * gcn_tile_128_k16                0.5462 ms   3931.39 GFLOP/s  VGPR 128
+   gcn_tile_128_k16_db             0.5576 ms   3851.30 GFLOP/s  VGPR 128
+   gcn_tile_128_db                 0.7109 ms   3020.88 GFLOP/s  VGPR 128
+   gcn_tile_128                    0.7221 ms   2974.02 GFLOP/s  VGPR 128
+spirv gemm 1024x2048x512
+ * vk_load_16x16_4x8_k16_p0        0.5949 ms   3609.94 GFLOP/s  VGPR 82
+   vk_load_16x16_8x8_k16_p0        0.6427 ms   3341.24 GFLOP/s  VGPR 109
+   vk_load_16x16_8x8_k16_p4        0.6494 ms   3306.67 GFLOP/s  VGPR 109
+   vk_tile_16x16_4x8_k16_p0        0.6675 ms   3217.11 GFLOP/s  VGPR 84
+   vk_load_16x16_4x4_k16_p4        0.6744 ms   3184.29 GFLOP/s  VGPR 50
+   vk_load_16x16_4x4_k16_p0        0.6810 ms   3153.61 GFLOP/s  VGPR 50
+   vk_load_16x16_8x4_k16_p0        0.6875 ms   3123.52 GFLOP/s  VGPR 80
+   vk_load_16x8_8x4_k16_p0         0.6912 ms   3106.89 GFLOP/s  VGPR 84
+   vk_load_16x16_4x4_k32_p0        0.6976 ms   3078.39 GFLOP/s  VGPR 60
+   vk_tile_16x16_8x4_k16_p0        0.7109 ms   3020.88 GFLOP/s  VGPR 65
+   vk_tile_16x16_4x4_k16_p0        0.7122 ms   3015.45 GFLOP/s  VGPR 58
+   vk_tile_16x16_8x8_k16_p0        0.7245 ms   2964.17 GFLOP/s  VGPR 109
+   vk_load_8x16_8x4_k16_p0         0.8202 ms   2618.37 GFLOP/s  VGPR 84
+   vk_load_16x8_8x8_k8_p0          0.8379 ms   2562.87 GFLOP/s  VGPR 98
+   vk_load_16x16_8x8_k8_p0         0.8525 ms   2519.10 GFLOP/s  VGPR 84
+   vk_tile_16x16_8x8_k8_p4         0.8741 ms   2456.85 GFLOP/s  VGPR 84
+   vk_tile_16x16_8x8_k8_p0         0.8784 ms   2444.77 GFLOP/s  VGPR 84
+   vk_edge64                       0.9811 ms   2188.81 GFLOP/s  VGPR 54
+   vk_tile_16x16_4x4_k8_p0         0.9821 ms   2186.67 GFLOP/s  VGPR 50
+   vk_tile_16x8_8x4_k8_p0          0.9933 ms   2162.01 GFLOP/s  VGPR 83
+   vk_tile_8x8_4x4_k8_p0           1.0163 ms   2113.00 GFLOP/s  VGPR 67
+   vk_tile_16x8_8x8_k8_p0          1.0291 ms   2086.72 GFLOP/s  VGPR 84
+   vk_tile_8x16_8x8_k8_p0          1.3533 ms   1586.87 GFLOP/s  VGPR 84
+   vk_load_8x8_8x8_k8_p0           1.3800 ms   1556.15 GFLOP/s  VGPR 104
+   vk_tile_8x8_8x8_k8_p0           1.4227 ms   1509.42 GFLOP/s  VGPR 84
+   vk_safe16                       2.0893 ms   1027.86 GFLOP/s  VGPR 30
+   vk_scalar                       6.2914 ms    341.34 GFLOP/s  VGPR 6
+Ellesmere gemm 1024x2048x512
+ * gcn_tile_128_k16                0.5507 ms   3899.41 GFLOP/s  VGPR 128
+   gcn_tile_128_k16_db             0.6290 ms   3414.34 GFLOP/s  VGPR 128
+   gcn_tile_128_db                 0.7477 ms   2872.20 GFLOP/s  VGPR 128
+   gcn_tile_128                    0.7570 ms   2836.98 GFLOP/s  VGPR 128
+spirv gemm 2048x2048x2048
+ * vk_load_16x16_4x8_k16_p0        4.4296 ms   3878.42 GFLOP/s  VGPR 82
+   vk_load_16x16_8x4_k16_p0        4.6661 ms   3681.86 GFLOP/s  VGPR 80
+   vk_load_16x16_8x8_k16_p0        4.6840 ms   3667.78 GFLOP/s  VGPR 109
+   vk_load_16x16_8x8_k16_p4        4.7323 ms   3630.33 GFLOP/s  VGPR 109
+   vk_tile_16x16_4x8_k16_p0        4.8824 ms   3518.73 GFLOP/s  VGPR 84
+   vk_load_16x16_4x4_k16_p4        4.9078 ms   3500.49 GFLOP/s  VGPR 50
+   vk_load_16x8_8x4_k16_p0         4.9218 ms   3490.59 GFLOP/s  VGPR 84
+   vk_load_16x16_4x4_k16_p0        4.9755 ms   3452.88 GFLOP/s  VGPR 50
+   vk_tile_16x16_8x4_k16_p0        5.0426 ms   3406.97 GFLOP/s  VGPR 65
+   vk_load_16x16_4x4_k32_p0        5.2074 ms   3299.15 GFLOP/s  VGPR 60
+   vk_tile_16x16_4x4_k16_p0        5.2125 ms   3295.91 GFLOP/s  VGPR 58
+   vk_load_16x16_8x8_k8_p0         5.2722 ms   3258.60 GFLOP/s  VGPR 84
+   vk_load_8x16_8x4_k16_p0         5.3030 ms   3239.63 GFLOP/s  VGPR 84
+   vk_tile_16x16_8x8_k16_p0        5.3662 ms   3201.47 GFLOP/s  VGPR 109
+   vk_tile_16x16_8x8_k8_p0         5.6789 ms   3025.22 GFLOP/s  VGPR 84
+   vk_tile_16x16_8x8_k8_p4         5.6827 ms   3023.18 GFLOP/s  VGPR 84
+   vk_tile_16x8_8x8_k8_p0          5.8437 ms   2939.91 GFLOP/s  VGPR 84
+   vk_tile_16x8_8x4_k8_p0          5.9712 ms   2877.12 GFLOP/s  VGPR 83
+   vk_load_16x8_8x8_k8_p0          5.9760 ms   2874.81 GFLOP/s  VGPR 98
+   vk_tile_8x8_8x8_k8_p0           6.3707 ms   2696.69 GFLOP/s  VGPR 84
+   vk_tile_8x16_8x8_k8_p0          6.3746 ms   2695.07 GFLOP/s  VGPR 84
+   vk_tile_16x16_4x4_k8_p0         6.5674 ms   2615.95 GFLOP/s  VGPR 50
+   vk_load_8x8_8x8_k8_p0           6.5733 ms   2613.59 GFLOP/s  VGPR 104
+   vk_tile_8x8_4x4_k8_p0           7.2123 ms   2382.02 GFLOP/s  VGPR 67
+   vk_edge64                       7.5374 ms   2279.27 GFLOP/s  VGPR 54
+   vk_safe16                      16.4989 ms   1041.27 GFLOP/s  VGPR 30
+   vk_scalar                      53.1211 ms    323.41 GFLOP/s  VGPR 6
+Ellesmere gemm 2048x2048x2048
+ * gcn_tile_128_k16                3.9432 ms   4356.83 GFLOP/s  VGPR 128
+   gcn_tile_128_db                 4.0269 ms   4266.30 GFLOP/s  VGPR 128
+   gcn_tile_128                    4.1366 ms   4153.10 GFLOP/s  VGPR 128
+   gcn_tile_128_k16_db             4.2213 ms   4069.82 GFLOP/s  VGPR 128
+spirv gemm 513x1025x257
+ * vk_edge64                       0.1795 ms   1505.54 GFLOP/s  VGPR 54
+   vk_safe16                       0.3000 ms    900.91 GFLOP/s  VGPR 30
+   vk_scalar                       0.7019 ms    385.05 GFLOP/s  VGPR 6
+api.cpp
+PASS custom SPIR-V
+PASS sequence spirv 17 launches 1321.7 us -> 155.1 us
+PASS random FP32 vs FP64 spirv max abs 6.91281e-06
+PASS sequence Ellesmere 17 launches 2555.7 us -> 1169.5 us
+PASS random FP32 vs FP64 Ellesmere max abs 6.91281e-06
+PASS profile 1024 gcn_tile_128_k16
+PASS profile 512 vk_load_16x16_4x4_k16_p0
+PASS profile 2048 gcn_tile_128_k16
+transfer.cpp
+PASS transfer spirv 1048576 bytes, upload 0.418 ms, download 0.4222 ms
+PASS transfer spirv 16777216 bytes, upload 11.7291 ms, download 15.1451 ms
+PASS transfer Ellesmere 1048576 bytes, upload 0.5249 ms, download 0.3361 ms
+PASS transfer Ellesmere 16777216 bytes, upload 5.431 ms, download 6.7883 ms
+gemm.cpp
+AMD Radeon RX 580 2048SP | gcn_tile_128_k16 | 0.54256 ms | C[0] = 128
+PASS Linear forward + backward
+PASS mm 512 1.3177000000723638 ms
+PASS axpy 512 1.2026999993395293 ms
+PASS mm 1024 4.078400000253168 ms
+PASS axpy 1024 4.330199999458273 ms
+PASS mm 2048 14.805499999965832 ms
+PASS axpy 2048 22.12890000009793 ms

@@ -1,0 +1,3 @@
+target,elements,steps,samples,separate_wall_us,batch_wall_us,speedup,check
+spirv,32771,17,41,1321.7,155.1,8.5216,PASS
+Ellesmere,32771,17,41,2555.7,1169.5,2.18529,PASS

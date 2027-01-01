@@ -1,0 +1,8 @@
+/build/
+/out/
+/.venv/
+/reports/isa/
+/reports/*.csv
+/reports/*.profile
+__pycache__/
+*.user

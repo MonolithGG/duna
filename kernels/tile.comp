@@ -1,0 +1,65 @@
+#version 450
+// Whole tiles only. Read contiguous float4s and transpose A in LDS.
+// Each invocation accumulates RM rows by RN columns in registers.
+#define BM (WY*RM)
+#define BN (WX*RN)
+#define THREADS (WX*WY)
+layout(local_size_x=WX,local_size_y=WY) in;
+layout(set=0,binding=0,std430) readonly restrict buffer A { vec4 a[]; };
+layout(set=0,binding=1,std430) readonly restrict buffer B { vec4 b[]; };
+layout(set=0,binding=2,std430) writeonly restrict buffer C { vec4 c[]; };
+layout(push_constant) uniform Params { uint m,n,k; };
+shared float sa[BK][BM+PAD];
+shared vec4 sb[BK][BN/4];
+void main() {
+    uint ix=gl_LocalInvocationID.x, iy=gl_LocalInvocationID.y, tid=gl_LocalInvocationIndex;
+    uint row=gl_WorkGroupID.y*BM, col=gl_WorkGroupID.x*(BN/4);
+    vec4 acc[RM][RN/4];
+    for(int r=0;r<RM;r++) for(int s=0;s<RN/4;s++) acc[r][s]=vec4(0);
+    for(uint base=0;base<k;base+=BK) {
+#ifdef STATIC_LOAD
+        vec4 al[BM*(BK/4)/THREADS], bl[BK*(BN/4)/THREADS];
+        for(int l=0;l<BM*(BK/4)/THREADS;l++) {
+            uint i=tid+THREADS*l;
+            al[l]=a[(row+i/(BK/4))*(k/4)+base/4+i%(BK/4)];
+        }
+        for(int l=0;l<BK*(BN/4)/THREADS;l++) {
+            uint i=tid+THREADS*l;
+            bl[l]=b[(base+i/(BN/4))*(n/4)+col+i%(BN/4)];
+        }
+        for(int l=0;l<BM*(BK/4)/THREADS;l++) {
+            uint i=tid+THREADS*l, y=i/(BK/4), x=i%(BK/4);
+            vec4 av=al[l];
+            sa[x*4][y]=av.x; sa[x*4+1][y]=av.y;
+            sa[x*4+2][y]=av.z; sa[x*4+3][y]=av.w;
+        }
+        for(int l=0;l<BK*(BN/4)/THREADS;l++) {
+            uint i=tid+THREADS*l;
+            sb[i/(BN/4)][i%(BN/4)]=bl[l];
+        }
+#else
+        for(uint i=tid;i<BM*(BK/4);i+=THREADS) {
+            uint y=i/(BK/4), x=i%(BK/4);
+            vec4 av=a[(row+y)*(k/4)+base/4+x];
+            sa[x*4][y]=av.x; sa[x*4+1][y]=av.y;
+            sa[x*4+2][y]=av.z; sa[x*4+3][y]=av.w;
+        }
+        for(uint i=tid;i<BK*(BN/4);i+=THREADS) {
+            uint y=i/(BN/4), x=i%(BN/4);
+            sb[y][x]=b[(base+y)*(n/4)+col+x];
+        }
+#endif
+        barrier();
+        for(int q=0;q<BK;q++) {
+            vec4 bv[RN/4];
+            for(int s=0;s<RN/4;s++) bv[s]=sb[q][ix+WX*s];
+            for(int r=0;r<RM;r++) {
+                float av=sa[q][iy+WY*r];
+                for(int s=0;s<RN/4;s++) acc[r][s]+=av*bv[s];
+            }
+        }
+        barrier();
+    }
+    for(int r=0;r<RM;r++) for(int s=0;s<RN/4;s++)
+        c[(row+iy+WY*r)*(n/4)+col+ix+WX*s]=acc[r][s];
+}
