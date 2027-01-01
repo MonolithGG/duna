@@ -1,0 +1,5 @@
+target,bytes,samples,upload_ms,download_ms,check
+spirv,1048576,11,0.3276,0.2996,PASS
+spirv,16777216,11,4.7197,6.6016,PASS
+Ellesmere,1048576,11,0.3019,0.2434,PASS
+Ellesmere,16777216,11,3.1672,2.9304,PASS

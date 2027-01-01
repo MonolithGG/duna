@@ -26,8 +26,8 @@ struct TripleHash {
     }
 };
 struct Vulkan final : Engine {
-    std::shared_ptr<Storage> staging;
-    size_t capacity=0;
+    std::shared_ptr<Storage> staging[2];
+    size_t capacity[2]{0,0};
     VkInstance instance{};
     VkPhysicalDevice gpu{};
     VkPhysicalDeviceProperties props{};
@@ -35,8 +35,10 @@ struct Vulkan final : Engine {
     VkDevice dev{};
     VkQueue queue{};
     VkCommandPool pool{};
-    VkCommandBuffer transferCmd{};
+    VkCommandBuffer transferCmd[2]{};
     VkFence fence{};
+    VkFence transferFence[2]{};
+    bool transferPending[2]{false,false};
     VkDescriptorSetLayout bindings{};
     VkPipelineLayout layout{};
     VkPipelineCache cache{};
@@ -49,13 +51,14 @@ struct Vulkan final : Engine {
     ~Vulkan() override {
         if(dev) {
             vkDeviceWaitIdle(dev);
-            staging.reset();
+            for(int i=0;i<2;i++) staging[i].reset();
             for(auto& [k,p]:pipelines) vkDestroyPipeline(dev,p,nullptr);
             for(auto dp:descPools) vkDestroyDescriptorPool(dev,dp,nullptr);
             vkDestroyPipelineCache(dev,cache,nullptr);
             vkDestroyPipelineLayout(dev,layout,nullptr);
             vkDestroyDescriptorSetLayout(dev,bindings,nullptr);
             vkDestroyFence(dev,fence,nullptr);
+            for(int i=0;i<2;i++) if(transferFence[i]) vkDestroyFence(dev,transferFence[i],nullptr);
             vkDestroyCommandPool(dev,pool,nullptr);
             vkDestroyDevice(dev,nullptr);
         }
@@ -117,10 +120,11 @@ struct Vulkan final : Engine {
         poolInfo.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         VK(vkCreateCommandPool(dev,&poolInfo,nullptr,&pool));
         VkCommandBufferAllocateInfo tai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-        tai.commandPool=pool; tai.commandBufferCount=1; tai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        VK(vkAllocateCommandBuffers(dev,&tai,&transferCmd));
+        tai.commandPool=pool; tai.commandBufferCount=2; tai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        VK(vkAllocateCommandBuffers(dev,&tai,transferCmd));
         VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         VK(vkCreateFence(dev,&fi,nullptr,&fence));
+        for(int i=0;i<2;i++) VK(vkCreateFence(dev,&fi,nullptr,&transferFence[i]));
         VkDescriptorSetLayoutBinding b[3]{};
         for(u32 i=0;i<3;i++) b[i]={i,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr};
         VkDescriptorSetLayoutCreateInfo bi{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -266,45 +270,63 @@ struct VkMemory final : Memory {
         data.init(bytes,false);
     }
     void transfer(float* host,bool write) override {
-        // Stream large transfers in 64 MiB chunks through one reusable staging buffer
-        // to avoid multi-GiB WDDM page-pinning stalls and halve peak host RAM.
+        // Stream large transfers in 64 MiB chunks through two reusable staging buffers.
+        // Uploads overlap the next host copy with the previous device copy.
         constexpr size_t chunkBudget=64ull<<20;
-        size_t need=std::min(bytes,chunkBudget);
-        if(need>d.capacity) {
-            auto next=std::make_shared<Storage>(d);
-            next->init(need,true);
-            d.staging=std::move(next);
-            d.capacity=need;
-        }
-        auto& temp=*d.staging;
         size_t validBytes=size_t(count)*4ull;
         char* hostPtr=reinterpret_cast<char*>(host);
-        for(size_t off=0;off<bytes;off+=chunkBudget) {
+        auto waitSlot=[&](int s) {
+            if(d.transferPending[s]) {
+                VK(vkWaitForFences(d.dev,1,&d.transferFence[s],VK_TRUE,UINT64_MAX));
+                d.transferPending[s]=false;
+            }
+        };
+        auto ensureSlot=[&](int s,size_t len) {
+            if(len>d.capacity[s]) {
+                auto next=std::make_shared<Storage>(d);
+                next->init(len,true);
+                d.staging[s]=std::move(next);
+                d.capacity[s]=len;
+            }
+        };
+        size_t slotIndex=0;
+        for(size_t off=0;off<bytes;off+=chunkBudget,slotIndex++) {
             size_t len=std::min(chunkBudget,bytes-off);
+            int s=int(slotIndex&1);
+            waitSlot(s);
+            ensureSlot(s,len);
+            auto& temp=*d.staging[s];
             if(write) {
                 size_t copyLen=(off<validBytes)?std::min(len,validBytes-off):0;
                 if(copyLen) std::memcpy(temp.mapped,hostPtr+off,copyLen);
                 if(copyLen<len) std::memset(static_cast<char*>(temp.mapped)+copyLen,0,len-copyLen);
             }
-            VK(vkResetCommandBuffer(d.transferCmd,0));
+            auto cmd=d.transferCmd[s];
+            VK(vkResetCommandBuffer(cmd,0));
             VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
             bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-            VK(vkBeginCommandBuffer(d.transferCmd,&bi));
+            VK(vkBeginCommandBuffer(cmd,&bi));
+            if(off==0) d.barrier(cmd);
             VkBufferCopy copy{write?0:off,write?off:0,len};
-            if(off==0) d.barrier(d.transferCmd);
-            vkCmdCopyBuffer(d.transferCmd,write?temp.buffer:data.buffer,write?data.buffer:temp.buffer,1,&copy);
+            vkCmdCopyBuffer(cmd,write?temp.buffer:data.buffer,write?data.buffer:temp.buffer,1,&copy);
             if(!write) {
                 VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
                 b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
-                vkCmdPipelineBarrier(d.transferCmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&b,0,nullptr,0,nullptr);
+                vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&b,0,nullptr,0,nullptr);
             }
-            VK(vkEndCommandBuffer(d.transferCmd));
-            d.submit(d.transferCmd);
+            VK(vkEndCommandBuffer(cmd));
+            VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            si.commandBufferCount=1; si.pCommandBuffers=&cmd;
+            VK(vkResetFences(d.dev,1,&d.transferFence[s]));
+            VK(vkQueueSubmit(d.queue,1,&si,d.transferFence[s]));
+            d.transferPending[s]=true;
             if(!write) {
+                waitSlot(s);
                 size_t copyLen=(off<validBytes)?std::min(len,validBytes-off):0;
                 if(copyLen) std::memcpy(hostPtr+off,temp.mapped,copyLen);
             }
         }
+        waitSlot(0); waitSlot(1);
     }
 };
 struct VkDispatch final : Dispatch {
@@ -330,7 +352,7 @@ struct VkDispatch final : Dispatch {
         set=d.getDescriptorSet(ba.data.buffer,ba.bytes,bb.data.buffer,bb.bytes,bc.data.buffer,bc.bytes);
         gx=x; gy=y; constants.assign(pc.begin(),pc.end());
     }
-    void append(VkCommandBuffer cmd,VkPipeline& lastPipe,VkDescriptorSet& lastSet) const {
+    void append(VkCommandBuffer cmd,VkPipeline& lastPipe,VkDescriptorSet& lastSet,std::vector<u32>& lastConst) const {
         if(pipe!=lastPipe) {
             vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipe);
             lastPipe=pipe;
@@ -339,8 +361,10 @@ struct VkDispatch final : Dispatch {
             vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,d.layout,0,1,&set,0,nullptr);
             lastSet=set;
         }
-        if(!constants.empty())
+        if(!constants.empty() && constants!=lastConst) {
             vkCmdPushConstants(cmd,d.layout,VK_SHADER_STAGE_COMPUTE_BIT,0,u32(constants.size()*4),constants.data());
+            lastConst=constants;
+        }
         vkCmdDispatch(cmd,gx,gy,1);
     }
     void ensureRecorded(bool timed) {
@@ -359,10 +383,11 @@ struct VkDispatch final : Dispatch {
         }
         VkPipeline lastPipe=VK_NULL_HANDLE;
         VkDescriptorSet lastSet=VK_NULL_HANDLE;
-        if(parts.empty()) append(cmd,lastPipe,lastSet);
+        std::vector<u32> lastConst;
+        if(parts.empty()) append(cmd,lastPipe,lastSet,lastConst);
         for(size_t i=0;i<parts.size();i++) {
             if(i) d.computeBarrier(cmd);
-            static_cast<VkDispatch&>(*parts[i]).append(cmd,lastPipe,lastSet);
+            static_cast<VkDispatch&>(*parts[i]).append(cmd,lastPipe,lastSet,lastConst);
         }
         if(timed) vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,queries,1);
         VK(vkEndCommandBuffer(cmd));
