@@ -23,9 +23,9 @@
 - **Vulkan / SPIR-V**: handles arbitrary matrix shapes (including irregular dimensions), batched kernel sequences on a single queue with pipeline/descriptor caching, and external SPIR-V modules.
 - **Native GCN 1.2**: assembles AMDCL2 binaries from hand-written GCN assembly ([`axpy.s`](kernels/axpy.s) and [`gemm.s`](kernels/gemm.s)) and dispatches them via `clCreateProgramWithBinary` on the AMD OpenCL driver.
 
-On the reference GPU (**AMD Radeon RX 580 2048SP 8 GiB**, 32 CUs, Vulkan driver `26.12.1`, OpenCL `3584.0 PAL,HSAIL`), Duna reaches **4.357 TFLOP/s** in FP32 SGEMM (`2048 × 2048 × 2048`) and **187.33 GB/s** in AXPY.
+On the reference GPU (**AMD Radeon RX 580 2048SP 8 GiB**, 32 CUs, Vulkan driver `26.12.1`, OpenCL `3584.0 PAL,HSAIL`), Duna reaches **4.357 TFLOP/s** in FP32 SGEMM (`2048 × 2048 × 2048`, full reference run) and **186.9 GB/s** in AXPY (latest quick run; full reference run 187.33 GB/s).
 
-> For multi-model LLM inference built on top of Duna (**Gemma 3 270M** at `467 tok/s` Q4 and **Qwen3.5-2B** at `102 tok/s` Q4, both with BF16 rerank), see the companion repository **[Aria](https://github.com/MonolithGG/aria)**.
+> For multi-model LLM inference built on top of Duna (**Gemma 3 270M** at `464 tok/s` Q4 / `437 tok/s` mixed and **Qwen3.5-2B** at `96 tok/s` Q4 / `44 tok/s` BF16, banked v2 with BF16 rerank), see the companion repository **[Aria](https://github.com/MonolithGG/aria)**.
 
 ---
 
@@ -35,16 +35,18 @@ GPU-only measurements with buffers resident in VRAM (medians from Vulkan timesta
 
 | Operation | Vulkan / SPIR-V | Native GCN 1.2 | Winning time | Winning kernel |
 | --- | ---: | ---: | ---: | --- |
-| AXPY `8,388,608` elements | 186.86 GB/s | **187.19 GB/s** | `0.5378 ms` | `gcn_axpy_x1_256` |
+| AXPY `8,388,608` elements | **186.91 GB/s** | 186.63 GB/s | `0.5386 ms` | `vk_axpy_x1_256` |
 | AXPY `16,777,219` elements | 186.97 GB/s | **187.33 GB/s** | `1.0747 ms` | `gcn_axpy_x1_128` |
 | SGEMM `512 × 512 × 512` | **2.129 TFLOP/s** | 1.816 TFLOP/s | `0.1261 ms` | `vk_load_16x16_4x4_k16_p0` |
-| SGEMM `1024 × 1024 × 1024` | 3.427 TFLOP/s | **3.956 TFLOP/s** | `0.5429 ms` | `gcn_tile_128_k16` |
+| SGEMM `1024 × 1024 × 1024` | 3.426 TFLOP/s | **3.920 TFLOP/s** | `0.5478 ms` | `gcn_tile_128_k16` |
 | SGEMM `1024 × 2048 × 512` | 3.610 TFLOP/s | **3.899 TFLOP/s** | `0.5507 ms` | `gcn_tile_128_k16` |
 | SGEMM `2048 × 2048 × 2048` | 3.878 TFLOP/s | **4.357 TFLOP/s** | `3.9432 ms` | `gcn_tile_128_k16` |
 | SGEMM `513 × 1025 × 257` | **1.506 TFLOP/s** | — *(irregular shape)* | `0.1795 ms` | `vk_edge64` |
 
-- **Batched sequences (`sequence`)**: 17 dependent Vulkan AXPY launches dropped from `1,286.6 µs` (per-launch wait) to **`148.6 µs`** in a single batch on the graphics+compute queue with redundant pipeline/descriptor bind elimination.
-- **CPU–GPU transfers (Vulkan)**: reusable transfer command buffer + 64 MiB chunked streaming staging cut 16 MiB upload/download medians from `11.73 / 15.15 ms` down to **`6.29 / 8.12 ms`** (-46.4%).
+Rows not re-run in the latest quick pass are from the v0.2 full reference run ([`reports/v02/full.csv`](reports/v02/full.csv)); the updated AXPY and 1024³ SGEMM rows come from the latest `reports/quick.csv`.
+
+- **Batched sequences (`sequence`)**: 17 dependent Vulkan AXPY launches dropped from `1,316.4 µs` (per-launch wait) to **`149.3 µs`** (8.82x) in a single batch on the graphics+compute queue; GCN `2,576.5 -> 1,191.4 µs` (2.16x).
+- **CPU–GPU transfers (Vulkan)**: double-buffered 64 MiB staging with two fences overlaps host copies with device copies; latest 16 MiB upload/download medians are **`4.49 / 5.63 ms`** (1 MiB: `0.323 / 0.282 ms`). GCN 16 MiB: `3.09 / 2.97 ms`.
 - **Numerical accuracy**: max absolute error of **`6.913 × 10⁻⁶`** against a CPU FP64 reference on random FP32 matrices; 181 validated kernel/shape combinations on Vulkan and 76 on GCN ([`reports/v02/duna-validation.txt`](reports/v02/duna-validation.txt)).
 
 ---
@@ -115,13 +117,13 @@ loss = layer(x).square().mean()
 loss.backward()
 ```
 
-These custom ops accept FP32 CPU tensors, transfer data to Duna, and return CPU tensors (Duna does not register a global `torch.device("duna")`). Copy overhead is measured in [`reports/v02/torch.csv`](reports/v02/torch.csv) (`14.81 ms` for `2048 × 2048` including transfers vs. `3.94 ms` GPU-only). Use the C++ API to keep buffers resident in VRAM across calls.
+These custom ops accept FP32 CPU tensors, transfer data to Duna, and return CPU tensors (Duna does not register a global `torch.device("duna")`). Copy overhead is measured in [`reports/v02/torch.csv`](reports/v02/torch.csv) (`14.81 ms` for `2048 x 2048` including transfers vs. `3.94 ms` GPU-only). Use the C++ API to keep buffers resident in VRAM across calls.
 
 ---
 
 ## Architecture & optimizations
 
-- **Vulkan / SPIR-V**: parameterized kernel family in [`kernels/`](kernels/) varying workgroup geometry, per-thread accumulators, K-tile depth, and shared-memory layout (defaulting to `vk_load_16x16_4x8_k16_p0` on large shapes), plus a bounds-checked `vk_edge64` path for irregular shapes. The runtime caches compiled `VkPipeline`s by SPIR-V bytecode and `VkDescriptorSet`s by buffer triple, lazily records command buffers/query pools on first launch, elides redundant pipeline/descriptor binds in `sequence()`, and streams large host–device transfers in 64 MiB chunks over a reusable staging buffer and command buffer.
+- **Vulkan / SPIR-V**: parameterized kernel family in [`kernels/`](kernels/) varying workgroup geometry, per-thread accumulators, K-tile depth, and shared-memory layout (defaulting to `vk_load_16x16_4x8_k16_p0` on large shapes), plus a bounds-checked `vk_edge64` path for irregular shapes. The runtime caches compiled `VkPipeline`s by SPIR-V bytecode and `VkDescriptorSet`s by buffer triple, lazily records command buffers/query pools on first launch, elides redundant pipeline/descriptor/push-constant updates in `sequence()`, and streams large host–device transfers in 64 MiB chunks through two reusable staging buffers and fences so host copies overlap device copies.
 - **Native GCN 1.2**: [`kernels/gemm.s`](kernels/gemm.s) partitions the output into `128 × 128` tiles with `256` threads per workgroup and `64` accumulators per thread (`128` VGPRs, `38` SGPRs, `16 KiB` LDS), overlapping next-tile loads with current-tile FMAs and supporting single- and double-buffered LDS variants.
 
 ---
