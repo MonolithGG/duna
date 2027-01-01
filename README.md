@@ -11,7 +11,7 @@
 
 <p align="center">
   <strong>FP32 compute backend in C++20 for AMD Polaris (RX 400 / RX 500) on Windows and Linux x86-64.</strong><br>
-  Vulkan/SPIR-V, hand-written GCN 1.2 assembly kernels, and a lean public API — no ROCm, Vulkan SDK, or CLRX required at runtime.
+  Vulkan/SPIR-V, hand-written GCN 1.2 assembly kernels, and a lean public API.
 </p>
 
 ---
