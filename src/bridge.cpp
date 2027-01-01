@@ -1,4 +1,5 @@
 #include "duna.hpp"
+#include <cstdio>
 #include <cstring>
 #include <stdexcept>
 
@@ -17,9 +18,13 @@ struct Operation {
     }
 };
 thread_local char error[512];
-void failure(const std::exception& e) { strncpy_s(error,e.what(),_TRUNCATE); }
+void failure(const std::exception& e) { std::snprintf(error,sizeof(error),"%s",e.what()); }
 }
+#ifdef _WIN32
 #define API extern "C" __declspec(dllexport)
+#else
+#define API extern "C" __attribute__((visibility("default")))
+#endif
 API const char* duna_error() noexcept {return error;}
 API Operation* duna_create(unsigned op,unsigned m,unsigned n,unsigned k,float alpha,const char* profile) noexcept {
     try {

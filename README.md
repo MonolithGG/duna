@@ -6,11 +6,11 @@
   <img src="docs/art/version.svg" alt="Duna v0.2.0">
   <img src="docs/art/api.svg" alt="API C++20">
   <img src="docs/art/gpu.svg" alt="GPU Wave64">
-  <img src="docs/art/os.svg" alt="Windows x64">
+  <img src="docs/art/os.svg" alt="Windows and Linux x64">
 </p>
 
 <p align="center">
-  <strong>FP32 compute backend in C++20 for AMD Polaris (RX 400 / RX 500) on Windows x64.</strong><br>
+  <strong>FP32 compute backend in C++20 for AMD Polaris (RX 400 / RX 500) on Windows and Linux x86-64.</strong><br>
   Vulkan/SPIR-V, hand-written GCN 1.2 assembly kernels, and a lean public API — no ROCm, Vulkan SDK, or CLRX required at runtime.
 </p>
 
@@ -51,7 +51,7 @@ GPU-only measurements with buffers resident in VRAM (medians from Vulkan timesta
 
 ## Quick start
 
-Run `.\benchmark.cmd` to inspect the GPU, validate all kernels, and execute the full benchmark suite, or invoke the CLI directly:
+Run `python benchmark.py` to inspect the GPU, validate all kernels, and execute the full benchmark suite, or invoke the CLI directly (use ./out/duna on Linux):
 
 ```powershell
 .\out\duna.exe info
@@ -144,14 +144,17 @@ These custom ops accept FP32 CPU tensors, transfer data to Duna, and return CPU 
 
 ## Building & methodology
 
-**Prerequisites:** Visual Studio 2022 (C++ x64 build tools), Python 3.10+, and `glslangValidator.exe` in `PATH`, `build/`, or `%VULKAN_SDK%\Bin` (tested with v15.1.0).
+Use Python 3.10+ and glslangValidator. Substitute python3 if needed.
+
+- Windows x64 requires Visual Studio C++ x64 build tools. The shader compiler can also live in build/ or the Vulkan SDK Bin directory.
+- Linux x86-64 requires a C++20 compiler, ar, Vulkan development libraries and a Vulkan driver. On Debian or Ubuntu install build-essential, libvulkan-dev and glslang-tools. Link out/libduna.a with -lvulkan -ldl -pthread. The CLI is ./out/duna. Install clrxasm and clrxdisasm for optional native kernels. Without CLRX the build uses Vulkan only. GCN requires a compatible AMD HSAIL OpenCL driver. Linux verification covers cross-compilation only. Published GPU results are from Windows.
 
 ```powershell
-.\build.cmd          # Build and run validation + quick benchmark suite
-.\build.cmd --full   # Build and run full benchmark suite across all shapes
+python build.py          # Build and run validation + quick benchmark suite
+python build.py --full   # Build and run full benchmark suite across all shapes
 ```
 
-On the first build, [`tools/build.py`](tools/build.py) downloads into `build/` and verifies SHA-256 checksums for [Vulkan-Headers v1.3.290](https://github.com/KhronosGroup/Vulkan-Headers/tree/v1.3.290), [OpenCL-Headers v2024.10.24](https://github.com/KhronosGroup/OpenCL-Headers/tree/v2024.10.24), and [CLRX 0.1.9](https://github.com/CLRX/CLRX-mirror/releases/tag/0.1.9). The build never modifies system drivers.
+On the first build, [`tools/build.py`](tools/build.py) downloads into `build/` and verifies SHA-256 checksums for [Vulkan-Headers v1.3.290](https://github.com/KhronosGroup/Vulkan-Headers/tree/v1.3.290), [OpenCL-Headers v2024.10.24](https://github.com/KhronosGroup/OpenCL-Headers/tree/v2024.10.24), and (on Windows) [CLRX 0.1.9](https://github.com/CLRX/CLRX-mirror/releases/tag/0.1.9). The build never modifies system drivers.
 
 **Benchmark methodology:** every variant receives identical deterministic inputs (multiples of `1/32` for exact CPU verification) with outputs pre-filled with `NaN`. After 4 warmup runs, 11 to 41 samples are collected in shuffled order per backend, reporting P10, median, and P90 from device timestamps. SGEMM uses `2·M·N·K` FLOPs; AXPY counts `12 B/element` (2 reads + 1 write). Allocation, compilation, and CPU–GPU copies are excluded from kernel times and measured separately in `transfer.csv` and `sequence.csv`.
 

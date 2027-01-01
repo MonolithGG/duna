@@ -1,11 +1,12 @@
 """PyTorch CPU tensor bridge for Duna. FP32, synchronous, gradients supported."""
+import os
 import ctypes as c
 from functools import lru_cache
 from pathlib import Path
 import threading, weakref
 import torch
 ROOT=Path(__file__).resolve().parents[1]
-lib=c.CDLL(str(ROOT/'out/duna_torch.dll'))
+lib=c.CDLL(str(ROOT/'out'/('duna_torch.dll' if os.name=='nt' else 'libduna_torch.so')))
 lib.duna_create.argtypes=[c.c_uint]*4+[c.c_float,c.c_char_p]
 lib.duna_create.restype=c.c_void_p
 lib.duna_compute.argtypes=[c.c_void_p]*4

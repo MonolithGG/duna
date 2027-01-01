@@ -3,9 +3,13 @@
 #define CL_TARGET_OPENCL_VERSION 120
 #include <CL/cl.h>
 #include <CL/cl_ext.h>
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 
 namespace duna::detail {
 namespace {
@@ -20,7 +24,11 @@ void check(cl_int result,const char* what) {
     X(clGetEventProfilingInfo) X(clReleaseEvent) X(clFinish)
 
 struct Gcn final : Engine {
+#ifdef _WIN32
     HMODULE dll = nullptr;
+#else
+    void* dll = nullptr;
+#endif
 #define PROC(name) decltype(&::name) name = nullptr;
     CL_FUNCTIONS(PROC)
 #undef PROC
@@ -30,18 +38,33 @@ struct Gcn final : Engine {
     ~Gcn() override {
         if(queue) clReleaseCommandQueue(queue);
         if(ctx) clReleaseContext(ctx);
+#ifdef _WIN32
         if(dll) FreeLibrary(dll);
+#else
+        if(dll) dlclose(dll);
+#endif
     }
     std::string str(cl_device_id d,cl_device_info key) {
         char data[1024]{};
         return clGetDeviceInfo(d,key,sizeof(data),data,nullptr)==CL_SUCCESS?data:"";
     }
     void init(u32 index) {
+#ifdef _WIN32
         dll=LoadLibraryExW(L"OpenCL.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+#define SYMBOL GetProcAddress
+#else
+        dll=dlopen("libOpenCL.so.1",RTLD_NOW|RTLD_LOCAL);
+#define SYMBOL dlsym
+#endif
         require(dll!=nullptr,"Missing OpenCL loader");
-#define LOAD(name) name=reinterpret_cast<decltype(name)>(GetProcAddress(dll,#name)); require(name!=nullptr,#name);
+        auto kernels=registry();
+        require(std::any_of(kernels.begin(),kernels.end(),[](const Kernel& k){
+            return std::string_view(k.target)!="spirv";
+        }),"No native kernels. Install CLRX and rebuild.");
+#define LOAD(name) name=reinterpret_cast<decltype(name)>(SYMBOL(dll,#name)); require(name!=nullptr,#name);
         CL_FUNCTIONS(LOAD)
 #undef LOAD
+#undef SYMBOL
         cl_uint n=0;
         check(clGetPlatformIDs(0,nullptr,&n),"Platforms");
         std::vector<cl_platform_id> platforms(n);
