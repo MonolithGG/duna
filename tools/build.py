@@ -63,6 +63,11 @@ for lanes in (1,4):
     for wg in (256,128,64):
         spirv(f"vk_axpy_x{lanes}_{wg}","axpy","axpy",wg*lanes,1,0,WG=wg,LANES=lanes)
 for wx,wy,rm,rn,bk,pad in [
+    (16,16,4,4,16,4),(16,16,4,8,16,4),(16,16,8,8,16,4)]:
+    assert (wy*rm*bk)%(4*wx*wy)==0 and (wx*rn*bk)%(4*wx*wy)==0
+    spirv(f"vk_pipe_{wx}x{wy}_{rm}x{rn}_k{bk}_p{pad}","tile","gemm",wx*rn,wy*rm,bk,
+          WX=wx,WY=wy,RM=rm,RN=rn,BK=bk,PAD=pad,PIPE=1)
+for wx,wy,rm,rn,bk,pad in [
     (16,16,4,4,16,0),(16,16,4,4,32,0),(16,16,8,8,8,0),(16,16,8,8,16,0),
     (16,16,8,4,16,0),(16,16,4,8,16,0),(16,16,4,4,16,4),(16,16,8,8,16,4),
     (8,16,8,4,16,0),(8,8,8,8,8,0),(16,8,8,4,16,0),(16,8,8,8,8,0)]:
@@ -96,6 +101,10 @@ for target in (("Ellesmere","Baffin","gfx804") if native_enabled else ()):
     for bk,db in [(16,0),(16,1),(8,1),(8,0)]:
         native("gcn_tile_128"+("_k16" if bk==16 else "")+("_db" if db else ""),target,"gemm",128,128,bk,
                Path("kernels/gemm.s").read_text(),["-D",f"DB={db}","-D",f"BK={bk}"])
+    native("gcn_tile_64_k16",target,"gemm",64,64,16,
+           Path("kernels/gemm64_4w.s").read_text(),["-D","DB=0"],256)
+    native("gcn_tile_64x128_k16",target,"gemm",128,64,16,
+           Path("kernels/gemm64x128.s").read_text(),["-D","DB=0"],256)
     for lanes in (1,4):
         for log in (8,7,6):
             native(f"gcn_axpy_x{lanes}_{1<<log}",target,"axpy",lanes<<log,1,0,

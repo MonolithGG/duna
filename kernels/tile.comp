@@ -16,6 +16,79 @@ void main() {
     uint row=gl_WorkGroupID.y*BM, col=gl_WorkGroupID.x*(BN/4);
     vec4 acc[RM][RN/4];
     for(int r=0;r<RM;r++) for(int s=0;s<RN/4;s++) acc[r][s]=vec4(0);
+#ifdef PIPE
+    // Software-pipelined loop using named SSA variables (no array phi copies -> true async prefetch!)
+    // Supports LA in {1,2}, LB in {1,2}, RM in {4,8}, RN in {4,8}.
+    const uint LA = BM*(BK/4)/THREADS;
+    const uint LB = BK*(BN/4)/THREADS;
+    uint k4 = k >> 2, n4 = n >> 2;
+    uint a0y = tid/(BK/4), a0x = tid%(BK/4);
+    uint aoff0 = (row + a0y)*k4 + a0x;
+    uint b0y = tid/(BN/4), b0x = tid%(BN/4);
+    uint boff0 = b0y*n4 + col + b0x;
+    uint bstep = BK*n4;
+    vec4 al0 = a[aoff0];
+    vec4 bl0 = b[boff0];
+#if (WY*RM*(BK/4)/(WX*WY)) == 2
+    uint i1a = tid + THREADS;
+    uint a1y = i1a/(BK/4), a1x = i1a%(BK/4);
+    uint aoff1 = (row + a1y)*k4 + a1x;
+    vec4 al1 = a[aoff1];
+#endif
+#if (BK*(WX*RN/4)/(WX*WY)) == 2
+    uint i1b = tid + THREADS;
+    uint b1y = i1b/(BN/4), b1x = i1b%(BN/4);
+    uint boff1 = b1y*n4 + col + b1x;
+    vec4 bl1 = b[boff1];
+#endif
+    for(uint base=0u; base<k; base+=BK) {
+        sa[a0x*4u][a0y]=al0.x; sa[a0x*4u+1u][a0y]=al0.y;
+        sa[a0x*4u+2u][a0y]=al0.z; sa[a0x*4u+3u][a0y]=al0.w;
+#if (WY*RM*(BK/4)/(WX*WY)) == 2
+        sa[a1x*4u][a1y]=al1.x; sa[a1x*4u+1u][a1y]=al1.y;
+        sa[a1x*4u+2u][a1y]=al1.z; sa[a1x*4u+3u][a1y]=al1.w;
+#endif
+        sb[b0y][b0x]=bl0;
+#if (BK*(WX*RN/4)/(WX*WY)) == 2
+        sb[b1y][b1x]=bl1;
+#endif
+        barrier();
+        if(base + BK < k) {
+            aoff0 += BK/4u;
+            boff0 += bstep;
+            al0 = a[aoff0];
+            bl0 = b[boff0];
+#if (WY*RM*(BK/4)/(WX*WY)) == 2
+            aoff1 += BK/4u;
+            al1 = a[aoff1];
+#endif
+#if (BK*(WX*RN/4)/(WX*WY)) == 2
+            boff1 += bstep;
+            bl1 = b[boff1];
+#endif
+        }
+        for(int q=0;q<BK;q++) {
+            vec4 bv[RN/4];
+            for(int s=0;s<RN/4;s++) bv[s]=sb[q][ix+WX*s];
+            for(int rg=0;rg<RM/4;rg++) {
+                uint ry = iy*4u + uint(rg)*(WY*4u);
+                vec4 av = vec4(sa[q][ry], sa[q][ry+1u], sa[q][ry+2u], sa[q][ry+3u]);
+                for(int s=0;s<RN/4;s++) {
+                    acc[rg*4+0][s] += av.x * bv[s];
+                    acc[rg*4+1][s] += av.y * bv[s];
+                    acc[rg*4+2][s] += av.z * bv[s];
+                    acc[rg*4+3][s] += av.w * bv[s];
+                }
+            }
+        }
+        barrier();
+    }
+    for(int rg=0;rg<RM/4;rg++) {
+        uint ry = row + iy*4u + uint(rg)*(WY*4u);
+        for(int r=0;r<4;r++) for(int s=0;s<RN/4;s++)
+            c[(ry+uint(r))*n4 + col + ix + WX*s] = acc[rg*4+r][s];
+    }
+#else
     for(uint base=0;base<k;base+=BK) {
 #ifdef STATIC_LOAD
         vec4 al[BM*(BK/4)/THREADS], bl[BK*(BN/4)/THREADS];
@@ -62,4 +135,5 @@ void main() {
     }
     for(int r=0;r<RM;r++) for(int s=0;s<RN/4;s++)
         c[(row+iy+WY*r)*(n/4)+col+ix+WX*s]=acc[r][s];
+#endif
 }

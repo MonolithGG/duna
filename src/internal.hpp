@@ -27,6 +27,10 @@ struct Memory {
     Memory(std::shared_ptr<Engine> e, u32 n):owner(std::move(e)),count(n),bytes(size_t(divup(n,4))*16){}
     virtual ~Memory() = default;
     virtual void transfer(float*,bool write) = 0;
+    virtual void transfer_range(float* host, u32 offset, u32 n, bool write) {
+        require(offset==0 && n==count,"Partial transfer unsupported");
+        transfer(host,write);
+    }
 };
 using Args = std::array<std::shared_ptr<Memory>,3>;
 using Steps=std::vector<std::shared_ptr<Dispatch>>;

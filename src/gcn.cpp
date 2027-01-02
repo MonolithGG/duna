@@ -1,5 +1,6 @@
 #include "internal.hpp"
 #include <charconv>
+#include <unordered_map>
 #define CL_TARGET_OPENCL_VERSION 120
 #include <CL/cl.h>
 #include <CL/cl_ext.h>
@@ -35,7 +36,9 @@ struct Gcn final : Engine {
     cl_device_id id{};
     cl_context ctx{};
     cl_command_queue queue{};
+    std::unordered_map<const unsigned char*,cl_program> programs;
     ~Gcn() override {
+        for(auto& [k,p]:programs) clReleaseProgram(p);
         if(queue) clReleaseCommandQueue(queue);
         if(ctx) clReleaseContext(ctx);
 #ifdef _WIN32
@@ -43,6 +46,17 @@ struct Gcn final : Engine {
 #else
         if(dll) dlclose(dll);
 #endif
+    }
+    cl_program getProgram(const Kernel& v) {
+        auto it=programs.find(v.binary);
+        if(it!=programs.end()) return it->second;
+        cl_int err,status; auto binary=v.binary;
+        cl_program prog=clCreateProgramWithBinary(ctx,1,&id,&v.bytes,&binary,&status,&err);
+        check(err,"Load AMDCL2 binary"); check(status,"Binary status");
+        auto built=clBuildProgram(prog,1,&id,nullptr,nullptr,nullptr);
+        if(built!=CL_SUCCESS) { clReleaseProgram(prog); check(built,"Finalize AMDCL2 program"); }
+        programs.emplace(v.binary,prog);
+        return prog;
     }
     std::string str(cl_device_id d,cl_device_info key) {
         char data[1024]{};
@@ -116,24 +130,24 @@ struct GcnMemory final : Memory {
         if(write) check(d.clEnqueueWriteBuffer(d.queue,handle,CL_TRUE,0,count*4ull,host,0,nullptr,nullptr),"Upload");
         else check(d.clEnqueueReadBuffer(d.queue,handle,CL_TRUE,0,count*4ull,host,0,nullptr,nullptr),"Download");
     }
+    void transfer_range(float* host,u32 offset,u32 n,bool write) override {
+        if(write) check(d.clEnqueueWriteBuffer(d.queue,handle,CL_TRUE,size_t(offset)*4ull,size_t(n)*4ull,host,0,nullptr,nullptr),"Upload");
+        else check(d.clEnqueueReadBuffer(d.queue,handle,CL_TRUE,size_t(offset)*4ull,size_t(n)*4ull,host,0,nullptr,nullptr),"Download");
+    }
 };
 struct GcnDispatch final : Dispatch {
     Gcn& d;
-    cl_program program{};
     cl_kernel kernel{};
     size_t global[2]{}, local[2]{};
     const char* source{};
     explicit GcnDispatch(Gcn& dev):d(dev){}
     ~GcnDispatch() override {
         if(kernel) d.clReleaseKernel(kernel);
-        if(program) d.clReleaseProgram(program);
     }
     void init(const Kernel& v,u32 x,u32 y,std::span<const u32> pc) {
         source=v.source;
-        cl_int err,status; auto binary=v.binary;
-        program=d.clCreateProgramWithBinary(d.ctx,1,&d.id,&v.bytes,&binary,&status,&err);
-        check(err,"Load AMDCL2 binary"); check(status,"Binary status");
-        check(d.clBuildProgram(program,1,&d.id,nullptr,nullptr,nullptr),"Finalize AMDCL2 program");
+        cl_int err;
+        cl_program program=d.getProgram(v);
         kernel=d.clCreateKernel(program,v.op==Op::axpy?"axpy":"gemm",&err);
         check(err,"Create GCN kernel");
         for(u32 i=0;i<3;i++) {

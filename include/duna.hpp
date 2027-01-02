@@ -33,7 +33,9 @@ class Buffer {
 public:
     u32 size() const;
     void write(std::span<const float>) const;
+    void write(std::span<const float>, u32 offset) const;
     void read(std::span<float>) const;
+    void read(std::span<float>, u32 offset) const;
 };
 
 class Plan {

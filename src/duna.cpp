@@ -23,9 +23,19 @@ void Buffer::write(std::span<const float> data) const {
     require(mem && data.size()==size(),"Upload size mismatch");
     mem->transfer(const_cast<float*>(data.data()),true);
 }
+void Buffer::write(std::span<const float> data, u32 offset) const {
+    require(mem && uint64_t(offset)+data.size()<=size(),"Upload range out of bounds");
+    if(data.empty()) return;
+    mem->transfer_range(const_cast<float*>(data.data()),offset,u32(data.size()),true);
+}
 void Buffer::read(std::span<float> data) const {
     require(mem && data.size()==size(),"Download size mismatch");
     mem->transfer(data.data(),false);
+}
+void Buffer::read(std::span<float> data, u32 offset) const {
+    require(mem && uint64_t(offset)+data.size()<=size(),"Download range out of bounds");
+    if(data.empty()) return;
+    mem->transfer_range(data.data(),offset,u32(data.size()),false);
 }
 std::string Plan::name() const { return dispatch ? dispatch->label : ""; }
 void Plan::run() const { require(bool(dispatch),"Empty plan"); dispatch->launch(false); }
@@ -90,8 +100,8 @@ Plan Device::prepare(Job j,Buffer a,Buffer b,Buffer c,std::string name) const {
         name=winner;
     if(name.empty() && j.op==Op::gemm && info().target=="spirv") {
         if(j.m<32 || j.n<32) name="vk_safe16";
-        else if(j.m%128==0 && j.n%128==0 && j.k%16==0 && j.m*j.n>=1024*1024)
-            name="vk_load_16x16_4x8_k16_p0";
+        else if(j.m%64==0 && j.n%64==0 && j.k%16==0 && j.m*j.n>=512*512)
+            name="vk_pipe_16x16_4x4_k16_p4";
     }
     for (auto& v:registry()) if ((name.empty() || name==v.name) && eligible(v,info(),j)) {
         std::array<u32,3> pc{j.m,j.n,j.k};

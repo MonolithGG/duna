@@ -1,28 +1,105 @@
 #version 450
-// Guarded loads keep the 4x4 register tile useful for unaligned matrices.
+// Guarded 64x64 register-tiled SGEMM with interior fast path, decoupled loads, and software pipelining.
 layout(local_size_x=16,local_size_y=16) in;
 layout(set=0,binding=0,std430) readonly restrict buffer A { float a[]; };
 layout(set=0,binding=1,std430) readonly restrict buffer B { float b[]; };
 layout(set=0,binding=2,std430) writeonly restrict buffer C { float c[]; };
 layout(push_constant) uniform Params { uint m,n,k; };
-shared float sa[16][64],sb[16][64];
+shared float sa[16][68];
+shared float sb[16][64];
 void main() {
     uint x=gl_LocalInvocationID.x, y=gl_LocalInvocationID.y;
-    uint col=gl_WorkGroupID.x*64+x, row=gl_WorkGroupID.y*64+y;
+    uint row0=gl_WorkGroupID.y*64u, col0=gl_WorkGroupID.x*64u;
+    uint col=col0+x, row=row0+y;
     vec4 acc[4];
-    for(int r=0;r<4;r++) acc[r]=vec4(0);
-    for(uint base=0;base<k;base+=16) {
-        for(uint i=0;i<64;i+=16) {
-            sa[x][y+i]=row+i<m && base+x<k ? a[(row+i)*k+base+x] : 0.0;
-            sb[y][x+i]=base+y<k && col+i<n ? b[(base+y)*n+col+i] : 0.0;
+    for(int r=0;r<4;r++) acc[r]=vec4(0.0);
+    bool full_mn = (row0+64u <= m) && (col0+64u <= n);
+    if (full_mn && k >= 16u) {
+        uint kfull = k & ~15u;
+        uint aoff = row*k + x, boff = y*n + col;
+        uint astep = 16u*k, bstep = 16u*n;
+        float la0=a[aoff], la1=a[aoff+astep], la2=a[aoff+2u*astep], la3=a[aoff+3u*astep];
+        float lb0=b[boff], lb1=b[boff+16u], lb2=b[boff+32u], lb3=b[boff+48u];
+        uint ry = y*4u;
+        for (uint base=0u; base<kfull; base+=16u) {
+            sa[x][y]=la0; sa[x][y+16u]=la1; sa[x][y+32u]=la2; sa[x][y+48u]=la3;
+            sb[y][x]=lb0; sb[y][x+16u]=lb1; sb[y][x+32u]=lb2; sb[y][x+48u]=lb3;
+            barrier();
+            if (base + 16u < kfull) {
+                aoff += 16u; boff += bstep;
+                la0=a[aoff]; la1=a[aoff+astep]; la2=a[aoff+2u*astep]; la3=a[aoff+3u*astep];
+                lb0=b[boff]; lb1=b[boff+16u]; lb2=b[boff+32u]; lb3=b[boff+48u];
+            }
+            for (int q=0; q<16; q++) {
+                vec4 av = vec4(sa[q][ry], sa[q][ry+1u], sa[q][ry+2u], sa[q][ry+3u]);
+                vec4 bv = vec4(sb[q][x], sb[q][x+16u], sb[q][x+32u], sb[q][x+48u]);
+                acc[0] += av.x * bv;
+                acc[1] += av.y * bv;
+                acc[2] += av.z * bv;
+                acc[3] += av.w * bv;
+            }
+            barrier();
         }
+        if (kfull < k) {
+            uint base = kfull;
+            bool kx = (base+x) < k, ky = (base+y) < k;
+            la0 = kx ? a[row*k+base+x] : 0.0;
+            la1 = kx ? a[(row+16u)*k+base+x] : 0.0;
+            la2 = kx ? a[(row+32u)*k+base+x] : 0.0;
+            la3 = kx ? a[(row+48u)*k+base+x] : 0.0;
+            lb0 = ky ? b[(base+y)*n+col] : 0.0;
+            lb1 = ky ? b[(base+y)*n+col+16u] : 0.0;
+            lb2 = ky ? b[(base+y)*n+col+32u] : 0.0;
+            lb3 = ky ? b[(base+y)*n+col+48u] : 0.0;
+            sa[x][y]=la0; sa[x][y+16u]=la1; sa[x][y+32u]=la2; sa[x][y+48u]=la3;
+            sb[y][x]=lb0; sb[y][x+16u]=lb1; sb[y][x+32u]=lb2; sb[y][x+48u]=lb3;
+            barrier();
+            for (int q=0; q<16; q++) {
+                vec4 av = vec4(sa[q][ry], sa[q][ry+1u], sa[q][ry+2u], sa[q][ry+3u]);
+                vec4 bv = vec4(sb[q][x], sb[q][x+16u], sb[q][x+32u], sb[q][x+48u]);
+                acc[0] += av.x * bv;
+                acc[1] += av.y * bv;
+                acc[2] += av.z * bv;
+                acc[3] += av.w * bv;
+            }
+        }
+        uint gy = row0 + ry;
+        for (uint r=0u; r<4u; r++) {
+            uint co = (gy+r)*n + col;
+            c[co]=acc[r].x; c[co+16u]=acc[r].y; c[co+32u]=acc[r].z; c[co+48u]=acc[r].w;
+        }
+        return;
+    }
+    uint ry = y*4u;
+    for (uint base=0u; base<k; base+=16u) {
+        bool kx = (base+x) < k, ky = (base+y) < k;
+        float la0 = (row<m && kx) ? a[row*k+base+x] : 0.0;
+        float la1 = (row+16u<m && kx) ? a[(row+16u)*k+base+x] : 0.0;
+        float la2 = (row+32u<m && kx) ? a[(row+32u)*k+base+x] : 0.0;
+        float la3 = (row+48u<m && kx) ? a[(row+48u)*k+base+x] : 0.0;
+        float lb0 = (ky && col<n) ? b[(base+y)*n+col] : 0.0;
+        float lb1 = (ky && col+16u<n) ? b[(base+y)*n+col+16u] : 0.0;
+        float lb2 = (ky && col+32u<n) ? b[(base+y)*n+col+32u] : 0.0;
+        float lb3 = (ky && col+48u<n) ? b[(base+y)*n+col+48u] : 0.0;
+        sa[x][y]=la0; sa[x][y+16u]=la1; sa[x][y+32u]=la2; sa[x][y+48u]=la3;
+        sb[y][x]=lb0; sb[y][x+16u]=lb1; sb[y][x+32u]=lb2; sb[y][x+48u]=lb3;
         barrier();
-        for(int q=0;q<16;q++) {
-            vec4 bv=vec4(sb[q][x],sb[q][x+16],sb[q][x+32],sb[q][x+48]);
-            for(int r=0;r<4;r++) acc[r]+=sa[q][y+16*r]*bv;
+        for (int q=0; q<16; q++) {
+            vec4 av = vec4(sa[q][ry], sa[q][ry+1u], sa[q][ry+2u], sa[q][ry+3u]);
+            vec4 bv = vec4(sb[q][x], sb[q][x+16u], sb[q][x+32u], sb[q][x+48u]);
+            acc[0] += av.x * bv;
+            acc[1] += av.y * bv;
+            acc[2] += av.z * bv;
+            acc[3] += av.w * bv;
         }
         barrier();
     }
-    for(uint r=0;r<4;r++) for(uint s=0;s<4;s++)
-        if(row+16*r<m && col+16*s<n) c[(row+16*r)*n+col+16*s]=acc[r][s];
+    uint gy = row0 + ry;
+    for (uint r=0u; r<4u; r++) if (gy+r < m) {
+        uint co = (gy+r)*n + col;
+        if (col<n) c[co]=acc[r].x;
+        if (col+16u<n) c[co+16u]=acc[r].y;
+        if (col+32u<n) c[co+32u]=acc[r].z;
+        if (col+48u<n) c[co+48u]=acc[r].w;
+    }
 }
